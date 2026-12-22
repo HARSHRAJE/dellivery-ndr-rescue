@@ -1,0 +1,9 @@
+tms:
+  base-url: ${TMS_BASE_URL}
+  api-key: ${TMS_API_KEY}
+
+ingestion:
+  api-token: ${INGESTION_API_TOKEN:}
+
+ndr:
+  read-api-token: ${NDR_READ_API_TOKEN:}
