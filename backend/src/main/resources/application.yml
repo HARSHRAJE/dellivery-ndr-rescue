@@ -1,9 +1,62 @@
+spring:
+  application:
+    name: ndr-rescue
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ndr_rescue}
+    username: ${SPRING_DATASOURCE_USERNAME:ndr_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:${DB_PASSWORD}}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:update}
+    show-sql: ${SPRING_JPA_SHOW_SQL:false}
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: Asia/Kolkata
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+server:
+  port: ${SERVER_PORT:8080}
+
+web:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
 tms:
   base-url: ${TMS_BASE_URL}
   api-key: ${TMS_API_KEY}
 
 ingestion:
   api-token: ${INGESTION_API_TOKEN:}
+  polling-enabled: ${INGESTION_POLLING_ENABLED:true}
+  initial-delay-ms: ${INGESTION_INITIAL_DELAY_MS:10000}
+  poll-interval-ms: ${INGESTION_POLL_INTERVAL_MS:300000}
 
-ndr:
-  read-api-token: ${NDR_READ_API_TOKEN:}
+security:
+  ops:
+    username: ${OPS_USERNAME:}
+    password: ${OPS_PASSWORD:}
+  jwt:
+    secret-base64: ${JWT_SECRET_BASE64:}
+    expiration-seconds: ${JWT_EXPIRATION_SECONDS:900}
+
+ai:
+  provider: groq
+  groq:
+    api-key: ${GROQ_API_KEY}
+    model: ${GROQ_MODEL:openai/gpt-oss-20b}
+    base-url: https://api.groq.com/openai/v1

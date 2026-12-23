@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: ${TEST_DATABASE_URL:jdbc:postgresql://localhost:5432/ndr_rescue_test}
+    username: ${TEST_DATABASE_USERNAME:ndr_user}
+    password: ${TEST_DATABASE_PASSWORD:${DB_PASSWORD}}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Kolkata
+ingestion:
+  polling-enabled: false
