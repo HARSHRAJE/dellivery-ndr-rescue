@@ -7,6 +7,8 @@ of a Next.js web app and a Spring Boot API backed by PostgreSQL.
 
 See the [system architecture](docs/architecture.md) and
 [API reference](docs/api.md) for implementation details.
+See [CI/CD with GitHub Actions](docs/ci-cd.md) for the automated test and
+deployment workflow.
 
 ## Screenshots
 

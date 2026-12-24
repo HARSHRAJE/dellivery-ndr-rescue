@@ -400,7 +400,7 @@ class NdrRescueApplicationTests {
 				.andExpect(status().isUnauthorized());
 
 		String token = jwtTokenService.issueToken("ops-test").accessToken();
-		mockMvc.perform(get("/api/conversations/1")
+		mockMvc.perform(get("/api/conversations/{id}", Long.MAX_VALUE)
 						.header("Authorization", "Bearer " + token))
 				.andExpect(status().isNotFound());
 
@@ -737,6 +737,7 @@ class NdrRescueApplicationTests {
 	private ConversationEntity awaitingCustomerConversation(String suffix) {
 		ShipmentEntity shipment = new ShipmentEntity();
 		shipment.setAwb("action-flow-awb-" + suffix + "-" + UUID.randomUUID());
+		shipment.setPaymentMode("COD");
 		shipment = shipmentRepository.saveAndFlush(shipment);
 
 		NdrEventEntity ndrEvent = new NdrEventEntity();

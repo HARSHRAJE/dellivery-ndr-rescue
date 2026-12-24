@@ -22,9 +22,14 @@ class NotificationPayloadCipherTest {
 
         assertNotEquals(chatUrl, encrypted);
         assertEquals(chatUrl, cipher.decrypt(encrypted));
+        String[] parts = encrypted.split("\\.", 2);
+        byte[] ciphertext = Base64.getUrlDecoder().decode(parts[1]);
+        ciphertext[0] ^= 1;
+        String tampered = parts[0] + "."
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(ciphertext);
         assertThrows(
                 IllegalStateException.class,
-                () -> cipher.decrypt(encrypted.substring(0, encrypted.length() - 1) + "A")
+                () -> cipher.decrypt(tampered)
         );
     }
 
