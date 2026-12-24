@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   GCP_PROJECT_ID: bold-mantis-463806-q5
   GCP_REGION: us-central1
@@ -48,12 +52,36 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
       - name: Run backend tests
         working-directory: backend
-        run: bash ./gradlew --no-daemon test
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            log_file="$RUNNER_TEMP/gradle-test.log"
+            set +e
+            bash ./gradlew --no-daemon --max-workers=2 test 2>&1 | tee "$log_file"
+            status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if ! grep -Eq 'status code 429|Too Many Requests' "$log_file" || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            sleep $((attempt * 20))
+          done
+      - uses: docker/setup-buildx-action@v3
       - name: Build backend container
-        run: docker build --tag ndr-rescue-backend:ci --file backend/Dockerfile backend
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: false
+          tags: ndr-rescue-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
 
   frontend-check:
     name: Frontend build and lint
@@ -61,13 +89,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
       - name: Build frontend container
-        run: >-
-          docker build
-          --build-arg NEXT_PUBLIC_API_BASE_URL=${BACKEND_URL}
-          --tag ndr-rescue-frontend:ci
-          --file frontend/Dockerfile
-          frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: false
+          tags: ndr-rescue-frontend:ci
+          build-args: |
+            NEXT_PUBLIC_API_BASE_URL=${{ env.BACKEND_URL }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
 
   deploy:
     name: Deploy to Cloud Run
@@ -89,44 +122,45 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
         with:
           project_id: ${{ env.GCP_PROJECT_ID }}
+      - uses: docker/setup-buildx-action@v3
       - name: Configure Artifact Registry Docker authentication
         run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
       - name: Build and push backend image
-        env:
-          BACKEND_IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPOSITORY }}/backend:${{ github.sha }}
-        run: |
-          docker build --tag "$BACKEND_IMAGE" --file backend/Dockerfile backend
-          docker push "$BACKEND_IMAGE"
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: true
+          tags: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPOSITORY }}/backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
       - name: Deploy backend
-        env:
-          BACKEND_IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPOSITORY }}/backend:${{ github.sha }}
         run: |
           gcloud run deploy ndr-rescue-backend \
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
-            --image="$BACKEND_IMAGE" \
+            --image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${ARTIFACT_REPOSITORY}/backend:${GITHUB_SHA}" \
             --service-account="ndr-rescue-runtime@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
             --max=5 \
             --update-env-vars="INGESTION_POLLING_ENABLED=false,CUSTOMER_CHAT_FRONTEND_BASE_URL=$FRONTEND_URL,CORS_ALLOWED_ORIGINS=$FRONTEND_URL" \
             --quiet
       - name: Build and push frontend image
-        env:
-          FRONTEND_IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPOSITORY }}/frontend:${{ github.sha }}
-        run: |
-          docker build \
-            --build-arg "NEXT_PUBLIC_API_BASE_URL=$BACKEND_URL" \
-            --tag "$FRONTEND_IMAGE" \
-            --file frontend/Dockerfile \
-            frontend
-          docker push "$FRONTEND_IMAGE"
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: true
+          tags: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPOSITORY }}/frontend:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_API_BASE_URL=${{ env.BACKEND_URL }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
       - name: Deploy frontend
-        env:
-          FRONTEND_IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPOSITORY }}/frontend:${{ github.sha }}
         run: |
           gcloud run deploy ndr-rescue-frontend \
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
-            --image="$FRONTEND_IMAGE" \
+            --image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${ARTIFACT_REPOSITORY}/frontend:${GITHUB_SHA}" \
             --service-account="ndr-rescue-frontend@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
             --max=5 \
             --quiet

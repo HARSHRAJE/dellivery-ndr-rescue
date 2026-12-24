@@ -33,6 +33,8 @@ For merge protection, configure a `main` branch rule to require the
 
 - Pull requests run tests and build checks only. They do not receive Google
   Cloud credentials.
+- Gradle dependencies and Docker layers are cached between runs. Backend tests
+  retry up to twice when dependency resolution receives HTTP 429.
 - A push to `main` can deploy only after both check jobs pass.
 - The backend image deploys first; the frontend image is built with the
   backend URL and deployed second.
