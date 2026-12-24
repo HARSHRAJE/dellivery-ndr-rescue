@@ -4,7 +4,9 @@ import { AlertCircle, ArrowUpRight, MapPin, Phone, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { NdrStatusBadge } from "@/components/ndr/ndr-status-badge";
+import { OpsChatLinkPanel } from "@/components/customer-chat/ops-chat-link-panel";
 import { api, getErrorMessage } from "@/lib/api";
+import type { CustomerChatLinkInfo } from "@/types/customer-chat";
 import type { NdrDetails } from "@/types/ndr";
 
 function DetailField({ label, value }: { label: string; value: string | number | null }) {
@@ -25,9 +27,18 @@ export function NdrDetailsDrawer({
   conversationId: number | null;
   onClose: () => void;
 }) {
+  const notCreatedChatLink: CustomerChatLinkInfo = {
+    chatUrl: null,
+    linkStatus: "NOT_CREATED",
+    notificationStatus: "NOT_CREATED",
+    expiresAt: null,
+  };
   const [details, setDetails] = useState<NdrDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [chatLinkInfo, setChatLinkInfo] = useState<CustomerChatLinkInfo | null>(null);
+  const [chatLinkLoading, setChatLinkLoading] = useState(conversationId !== null);
+  const [chatLinkError, setChatLinkError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -48,6 +59,29 @@ export function NdrDetailsDrawer({
       active = false;
     };
   }, [ndrId]);
+
+  useEffect(() => {
+    if (conversationId === null) return;
+    let active = true;
+    api.get<CustomerChatLinkInfo>(
+      `/api/ops/customer-chat-links/conversations/${conversationId}`,
+    )
+      .then((response) => {
+        if (active) {
+          setChatLinkInfo(response.data);
+          setChatLinkError("");
+        }
+      })
+      .catch((requestError: unknown) => {
+        if (active) setChatLinkError(getErrorMessage(requestError));
+      })
+      .finally(() => {
+        if (active) setChatLinkLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [conversationId]);
 
   useEffect(() => {
     function closeOnEscape(event: KeyboardEvent) {
@@ -133,6 +167,12 @@ export function NdrDetailsDrawer({
                 )}
               </address>
             </section>
+
+            <OpsChatLinkPanel
+              linkInfo={conversationId === null ? notCreatedChatLink : chatLinkInfo}
+              loading={chatLinkLoading}
+              error={chatLinkError}
+            />
 
             {conversationId !== null && (
               <Link className="button button-primary w-full justify-center" href={`/conversations/${conversationId}`}>

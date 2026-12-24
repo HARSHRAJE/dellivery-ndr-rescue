@@ -16,9 +16,15 @@ import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.conversation.service.ConfirmationService;
 import com.dellivery.ndrrescue.conversation.service.ConversationNotFoundException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +32,23 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AiConversationService {
+
+    private static final int MAX_CONTEXT_HISTORY_MESSAGES = 20;
+    private static final int MAX_CONTEXT_HISTORY_CHARACTERS = 12_000;
+    private static final int MAX_CONTEXT_VALUE_CHARACTERS = 2_000;
+    private static final Pattern LIVE_STATUS_QUESTION = Pattern.compile(
+            "(?iu)(?:\\b(?:where\\s+(?:is|are)|where's|track(?:ing)?|"
+                    + "(?:delivery|shipment|order)\\s+status|"
+                    + "(?:delivery|shipment|order)\\s+update|current\\s+status|"
+                    + "when\\s+will\\s+(?:it|my\\s+(?:order|parcel|shipment))\\s+arrive|"
+                    + "has\\s+(?:it|my\\s+(?:order|parcel|shipment))\\s+"
+                    + "(?:arrived|been\\s+delivered)|"
+                    + "(?:status\\s+kya|parcel\\s+kahan|track\\s+karo))\\b|(?:"
+                    + "कहाँ|कहां|ट्रैक|स्थिति|कब\\s+(?:आएगा|मिलेगा)|"
+                    + "पहुंचा|पहुंची|எங்கே|நிலை|டிராக்|"
+                    + "எப்போது\\s+(?:வரும்|வந்தது)|வந்ததா))"
+    );
+    private static final Logger logger = LoggerFactory.getLogger(AiConversationService.class);
 
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
@@ -69,7 +92,10 @@ public class AiConversationService {
         }
 
         List<MessageEntity> history =
-                messageRepository.findByConversation_IdOrderByCreatedAtAscIdAsc(conversationId);
+                messageRepository.findByConversation_IdOrderByCreatedAtDescIdDesc(
+                        conversationId,
+                        PageRequest.of(0, MAX_CONTEXT_HISTORY_MESSAGES + 1)
+                );
         ConversationContext context = buildContext(
                 conversation,
                 history.stream()
@@ -91,15 +117,34 @@ public class AiConversationService {
         boolean usedFallback = false;
         if (controlDecision.isPresent()) {
             decision = controlDecision.get();
+        } else if (isLiveStatusQuestion(text)) {
+            decision = liveStatusDecision(context.preferredLanguage());
         } else {
             try {
                 decision = llmClient.generateDecision(context, safeCustomerMessage);
             } catch (LlmProviderException exception) {
+                logger.warn(
+                        "LLM provider request failed; conversationId={}",
+                        conversationId
+                );
                 decision = fallbackDecision(context.preferredLanguage());
                 usedFallback = true;
             }
         }
-        decision = decisionValidator.validate(decision, context, text);
+        try {
+            decision = decisionValidator.validate(decision, context, text);
+        } catch (IllegalStateException exception) {
+            if (controlDecision.isPresent()) {
+                throw exception;
+            }
+            logger.warn(
+                    "Rejected unsafe LLM decision; conversationId={}, reason={}",
+                    conversationId,
+                    exception.getMessage()
+            );
+            decision = fallbackDecision(context.preferredLanguage());
+            usedFallback = true;
+        }
         Optional<ReattemptRequest> reattemptRequest = Optional.empty();
         if (controlDecision.isEmpty()
                 && !usedFallback
@@ -145,33 +190,91 @@ public class AiConversationService {
     ) {
         var ndr = conversation.getNdrEvent();
         var shipment = ndr.getShipment();
-        List<ConversationContext.ConversationHistoryMessage> previousMessages = history.stream()
-                .map(message -> new ConversationContext.ConversationHistoryMessage(
-                        message.getSender().name(),
-                        piiRedactor.redact(
-                                message.getContent(),
-                                conversation.getPendingAction()
-                                        == ProposedAction.UPDATE_ADDRESS,
-                                shipment.getCustomerName()
-                        )
-                ))
-                .toList();
+        List<ConversationContext.ConversationHistoryMessage> previousMessages =
+                recentHistory(conversation, shipment.getCustomerName(), history);
         String pendingActionDetails = conversation.getPendingAction()
                 == ProposedAction.UPDATE_ADDRESS
                         ? "Corrected address details withheld."
                         : conversation.getPendingActionDetails();
 
         return new ConversationContext(
-                ndr.getReasonCode(),
-                piiRedactor.redact(ndr.getCourierRemark(), false, shipment.getCustomerName()),
+                boundedContextValue(ndr.getReasonCode()),
+                boundedContextValue(piiRedactor.redact(
+                        ndr.getCourierRemark(),
+                        false,
+                        shipment.getCustomerName()
+                )),
                 ndr.getAttemptNo() == null ? 0 : ndr.getAttemptNo(),
-                shipment.getPaymentMode(),
-                preferredLanguage(conversation, shipment.getPreferredLanguage()),
+                boundedContextValue(shipment.getPaymentMode()),
+                boundedContextValue(preferredLanguage(
+                        conversation,
+                        shipment.getPreferredLanguage()
+                )),
                 conversation.getState().name(),
                 conversation.getPendingAction(),
                 pendingActionDetails,
                 previousMessages
         );
+    }
+
+    private String boundedContextValue(String value) {
+        if (value == null || value.length() <= MAX_CONTEXT_VALUE_CHARACTERS) {
+            return value;
+        }
+        return value.substring(0, safeEndIndex(value, MAX_CONTEXT_VALUE_CHARACTERS));
+    }
+
+    private List<ConversationContext.ConversationHistoryMessage> recentHistory(
+            ConversationEntity conversation,
+            String customerName,
+            List<MessageEntity> latestMessages
+    ) {
+        List<ConversationContext.ConversationHistoryMessage> recent = new ArrayList<>();
+        int remainingCharacters = MAX_CONTEXT_HISTORY_CHARACTERS;
+        for (MessageEntity message : latestMessages) {
+            if (recent.size() >= MAX_CONTEXT_HISTORY_MESSAGES) {
+                break;
+            }
+            String text = piiRedactor.redact(
+                    message.getContent(),
+                    conversation.getPendingAction() == ProposedAction.UPDATE_ADDRESS,
+                    customerName
+            );
+            if (text == null) {
+                continue;
+            }
+            int messageOverhead = message.getSender().name().length() + 2;
+            int availableCharacters = remainingCharacters - messageOverhead;
+            if (availableCharacters <= 0) {
+                break;
+            }
+            if (text.length() > availableCharacters) {
+                text = text.substring(
+                        0,
+                        safeEndIndex(text, availableCharacters)
+                );
+            }
+            recent.add(new ConversationContext.ConversationHistoryMessage(
+                    message.getSender().name(),
+                    text
+            ));
+            remainingCharacters -= text.length() + messageOverhead;
+            if (remainingCharacters <= 0) {
+                break;
+            }
+        }
+        Collections.reverse(recent);
+        return List.copyOf(recent);
+    }
+
+    private int safeEndIndex(String text, int requestedIndex) {
+        if (requestedIndex > 0
+                && requestedIndex < text.length()
+                && Character.isHighSurrogate(text.charAt(requestedIndex - 1))
+                && Character.isLowSurrogate(text.charAt(requestedIndex))) {
+            return requestedIndex - 1;
+        }
+        return requestedIndex;
     }
 
     private void updateConversationState(
@@ -313,11 +416,52 @@ public class AiConversationService {
         );
     }
 
+    private ConversationDecision liveStatusDecision(String language) {
+        String normalizedLanguage = normalizeLanguage(language);
+        String reply = switch (normalizedLanguage) {
+            case "hi" ->
+                    "मेरे पास लाइव ट्रैकिंग जानकारी नहीं है, इसलिए मैं पार्सल की वर्तमान स्थिति की पुष्टि नहीं कर सकता। OPS टीम नवीनतम जानकारी जाँच सकती है।";
+            case "hinglish" ->
+                    "Mere paas live tracking update nahi hai, isliye main parcel ka current status confirm nahi kar sakta. OPS team latest update check kar sakti hai.";
+            case "ta" ->
+                    "என்னிடம் நேரடி கண்காணிப்பு தகவல் இல்லை; எனவே பார்சலின் தற்போதைய நிலையை உறுதிப்படுத்த முடியாது. OPS குழு சமீபத்திய தகவலைச் சரிபார்க்கலாம்.";
+            default ->
+                    "I don't have live tracking data here, so I can't confirm the parcel's current status. An OPS representative can check the latest update.";
+        };
+        return new ConversationDecision(
+                reply,
+                CustomerIntent.ASK_QUESTION,
+                ProposedAction.NONE,
+                false,
+                false,
+                normalizedLanguage,
+                1.0
+        );
+    }
+
+    private String normalizeLanguage(String language) {
+        if (language == null) {
+            return "en";
+        }
+        return switch (language.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "hi", "hindi" -> "hi";
+            case "hinglish" -> "hinglish";
+            case "ta", "tamil" -> "ta";
+            default -> "en";
+        };
+    }
+
+    private boolean isLiveStatusQuestion(String message) {
+        return message != null && LIVE_STATUS_QUESTION.matcher(message).find();
+    }
+
     private void ensureAcceptingMessages(ConversationEntity conversation) {
         if (conversation.getState() == ConversationState.CLOSED
                 || conversation.getState() == ConversationState.RESOLVED
                 || conversation.getState() == ConversationState.OPTED_OUT
                 || conversation.getState() == ConversationState.HUMAN_HANDOFF
+                || conversation.getState() == ConversationState.ACTION_UNKNOWN
+                || conversation.getState() == ConversationState.EXECUTING_ACTION
                 || conversation.isHumanTakeover()) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,

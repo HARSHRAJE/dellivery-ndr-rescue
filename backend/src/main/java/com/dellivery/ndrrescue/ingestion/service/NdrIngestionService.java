@@ -2,6 +2,7 @@ package com.dellivery.ndrrescue.ingestion.service;
 
 import com.dellivery.ndrrescue.ingestion.dto.NdrIngestionResponse;
 import com.dellivery.ndrrescue.ingestion.dto.TmsNdrPage;
+import com.dellivery.ndrrescue.customerchat.service.CustomerChatProvisioningService;
 import com.dellivery.ndrrescue.tms.client.TmsClient;
 import org.springframework.stereotype.Service;
 
@@ -14,13 +15,16 @@ public class NdrIngestionService {
 
     private final TmsClient tmsClient;
     private final NdrRecordUpsertService upsertService;
+    private final CustomerChatProvisioningService customerChatProvisioningService;
 
     public NdrIngestionService(
             TmsClient tmsClient,
-            NdrRecordUpsertService upsertService
+            NdrRecordUpsertService upsertService,
+            CustomerChatProvisioningService customerChatProvisioningService
     ) {
         this.tmsClient = tmsClient;
         this.upsertService = upsertService;
+        this.customerChatProvisioningService = customerChatProvisioningService;
     }
 
     public synchronized NdrIngestionResponse ingest() {
@@ -61,6 +65,7 @@ public class NdrIngestionService {
                     } else {
                         ndrUpdated++;
                     }
+                    customerChatProvisioningService.provisionForNdr(ndr.ndrId());
                 } catch (InvalidNdrRecordException exception) {
                     failed++;
                 }

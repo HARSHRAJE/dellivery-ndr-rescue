@@ -35,10 +35,12 @@ import com.dellivery.ndrrescue.shipment.entity.ShipmentEntity;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.PageRequest;
 import tools.jackson.databind.ObjectMapper;
 
 class AiConversationServiceTest {
@@ -137,6 +139,23 @@ class AiConversationServiceTest {
     }
 
     @Test
+    void doesNotCallLlmWhileAnActionIsExecutingOrUnresolved() {
+        Fixture executing = fixture(ConversationState.EXECUTING_ACTION, ProposedAction.RTO);
+        assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> executing.service().processCustomerMessage(1L, 42L, "Yes")
+        );
+        verify(executing.llmClient(), never()).generateDecision(any(), anyString());
+
+        Fixture unresolved = fixture(ConversationState.ACTION_UNKNOWN, ProposedAction.RTO);
+        assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> unresolved.service().processCustomerMessage(1L, 42L, "Yes")
+        );
+        verify(unresolved.llmClient(), never()).generateDecision(any(), anyString());
+    }
+
+    @Test
     void asksForClarificationOnBareYesWithoutPendingAction() {
         Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
 
@@ -204,7 +223,7 @@ class AiConversationServiceTest {
                 .when(fixture.llmClient())
                 .generateDecision(any(), anyString());
 
-        fixture.service().processCustomerMessage(1L, 42L, "Where is my parcel?");
+        fixture.service().processCustomerMessage(1L, 42L, "Please help with my delivery.");
 
         assertEquals(ConversationState.AWAITING_CUSTOMER, fixture.conversation().getState());
         assertNull(fixture.conversation().getPendingAction());
@@ -212,6 +231,30 @@ class AiConversationServiceTest {
                 ArgumentCaptor.forClass(MessageEntity.class);
         verify(fixture.messageRepository()).save(savedMessage.capture());
         assertTrue(savedMessage.getValue().getContent().contains("temporarily unavailable"));
+    }
+
+    @Test
+    void answersLiveStatusQuestionsWithoutAskingTheLlmToInventAStatus() {
+        Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
+
+        fixture.service().processCustomerMessage(1L, 42L, "Where is my parcel?");
+
+        verify(fixture.llmClient(), never()).generateDecision(any(), anyString());
+        ArgumentCaptor<MessageEntity> savedMessage =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(fixture.messageRepository()).save(savedMessage.capture());
+        assertTrue(savedMessage.getValue().getContent().contains("can't confirm"));
+        assertEquals(ConversationState.AWAITING_CUSTOMER, fixture.conversation().getState());
+
+        Fixture hindi = fixture(ConversationState.AWAITING_CUSTOMER, null);
+        hindi.conversation().setLanguage("hi");
+        hindi.service().processCustomerMessage(1L, 42L, "मेरा पार्सल कहाँ है?");
+
+        verify(hindi.llmClient(), never()).generateDecision(any(), anyString());
+        ArgumentCaptor<MessageEntity> hindiReply =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(hindi.messageRepository()).save(hindiReply.capture());
+        assertTrue(hindiReply.getValue().getContent().contains("लाइव ट्रैकिंग"));
     }
 
     @Test
@@ -228,7 +271,10 @@ class AiConversationServiceTest {
         priorMessage.setContent(
                 "My address is 19 Green Lane, Chennai. Call Rahul at 9876543210."
         );
-        when(fixture.messageRepository().findByConversation_IdOrderByCreatedAtAscIdAsc(1L))
+        when(fixture.messageRepository().findByConversation_IdOrderByCreatedAtDescIdDesc(
+                1L,
+                PageRequest.of(0, 21)
+        ))
                 .thenReturn(List.of(priorMessage));
         doReturn(new ConversationDecision(
                         "Could you clarify your delivery request?",
@@ -268,7 +314,45 @@ class AiConversationServiceTest {
     }
 
     @Test
-    void rejectsUnsafeActionDecisionWithoutSavingAiReply() {
+    void boundsModelHistoryByRecentMessagesAndCharacterBudget() {
+        Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
+        fixture.conversation().getNdrEvent().setCourierRemark("remark ".repeat(1_000));
+        List<MessageEntity> latestMessages = new ArrayList<>();
+        for (int index = 24; index >= 5; index--) {
+            MessageEntity message = new MessageEntity();
+            message.setSender(MessageSender.AI);
+            message.setContent("history-" + index + " " + "x".repeat(900));
+            latestMessages.add(message);
+        }
+        when(fixture.messageRepository().findByConversation_IdOrderByCreatedAtDescIdDesc(
+                1L,
+                PageRequest.of(0, 21)
+        )).thenReturn(latestMessages);
+
+        fixture.service().processCustomerMessage(1L, 42L, "Hello");
+
+        ArgumentCaptor<ConversationContext> contextCaptor =
+                ArgumentCaptor.forClass(ConversationContext.class);
+        verify(fixture.llmClient()).generateDecision(
+                contextCaptor.capture(),
+                anyString()
+        );
+        List<ConversationContext.ConversationHistoryMessage> contextHistory =
+                contextCaptor.getValue().history();
+        int historyCharacters = contextHistory.stream()
+                .mapToInt(message -> message.sender().length() + 2 + message.text().length())
+                .sum();
+
+        assertTrue(contextHistory.size() <= 20);
+        assertTrue(historyCharacters <= 12_000);
+        assertTrue(contextCaptor.getValue().courierRemark().length() <= 2_000);
+        assertTrue(contextHistory.get(0).text().startsWith("history-"));
+        assertTrue(contextHistory.get(contextHistory.size() - 1).text()
+                .startsWith("history-24"));
+    }
+
+    @Test
+    void fallsBackWhenLlmDecisionWouldBypassActionConfirmation() {
         Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
         doReturn(new ConversationDecision(
                         "I will change the payment mode.",
@@ -282,11 +366,39 @@ class AiConversationServiceTest {
                 .when(fixture.llmClient())
                 .generateDecision(any(), anyString());
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> fixture.service().processCustomerMessage(1L, 42L, "Pay online")
-        );
-        verify(fixture.messageRepository(), never()).save(any(MessageEntity.class));
+        fixture.service().processCustomerMessage(1L, 42L, "Pay online");
+
+        assertEquals(ConversationState.AWAITING_CUSTOMER, fixture.conversation().getState());
+        assertNull(fixture.conversation().getPendingAction());
+        ArgumentCaptor<MessageEntity> savedMessage =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(fixture.messageRepository()).save(savedMessage.capture());
+        assertTrue(savedMessage.getValue().getContent().contains("temporarily unavailable"));
+    }
+
+    @Test
+    void fallsBackWhenLlmInventsDeliveryStatus() {
+        Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
+        doReturn(new ConversationDecision(
+                        "Your parcel is out for delivery.",
+                        CustomerIntent.OTHER,
+                        ProposedAction.NONE,
+                        false,
+                        false,
+                        "en",
+                        0.99
+                ))
+                .when(fixture.llmClient())
+                .generateDecision(any(), anyString());
+
+        fixture.service().processCustomerMessage(1L, 42L, "I want to pay online");
+
+        assertEquals(ConversationState.AWAITING_CUSTOMER, fixture.conversation().getState());
+        ArgumentCaptor<MessageEntity> savedMessage =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(fixture.messageRepository()).save(savedMessage.capture());
+        assertFalse(savedMessage.getValue().getContent().contains("out for delivery"));
+        assertTrue(savedMessage.getValue().getContent().contains("temporarily unavailable"));
     }
 
     @Test
@@ -374,6 +486,40 @@ class AiConversationServiceTest {
     }
 
     @Test
+    void doesNotAllowPaymentSwitchForAnAlreadyPrepaidShipment() {
+        ConversationDecisionValidator validator = decisionValidator();
+        ConversationContext context = new ConversationContext(
+                "CUSTOMER_NOT_REACHABLE",
+                null,
+                1,
+                "PREPAID",
+                "en",
+                ConversationState.AWAITING_CUSTOMER.name(),
+                null,
+                null,
+                List.of()
+        );
+
+        ConversationDecision safe = validator.validate(
+                new ConversationDecision(
+                        "Would you like to change this order to prepaid? Please confirm.",
+                        CustomerIntent.SWITCH_TO_PREPAID,
+                        ProposedAction.SWITCH_PAYMENT_MODE,
+                        true,
+                        false,
+                        "en",
+                        0.95
+                ),
+                context,
+                "Pay online"
+        );
+
+        assertEquals(CustomerIntent.OTHER, safe.intent());
+        assertEquals(ProposedAction.NONE, safe.proposedAction());
+        assertFalse(safe.requiresConfirmation());
+    }
+
+    @Test
     void requiresAnExplicitAffirmativeMessageBeforeAcceptingConfirmation() {
         ConversationDecisionValidator validator = decisionValidator();
         ConversationContext context = new ConversationContext(
@@ -434,7 +580,10 @@ class AiConversationServiceTest {
         conversation.setNdrEvent(ndrEvent);
 
         when(conversationRepository.findById(1L)).thenReturn(Optional.of(conversation));
-        when(messageRepository.findByConversation_IdOrderByCreatedAtAscIdAsc(1L))
+        when(messageRepository.findByConversation_IdOrderByCreatedAtDescIdDesc(
+                1L,
+                PageRequest.of(0, 21)
+        ))
                 .thenReturn(List.of());
         when(messageRepository.save(any(MessageEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));

@@ -656,6 +656,41 @@ class NdrRescueApplicationTests {
 	}
 
 	@Test
+	void paymentSwitchIsRejectedIfOrderIsNoLongerCodAtConfirmationTime()
+			throws Exception {
+		ConversationEntity conversation = awaitingCustomerConversation("payment-mode-changed");
+		String token = jwtTokenService.issueToken("ops-test").accessToken();
+
+		mockMvc.perform(post("/api/conversations/{id}/messages", conversation.getId())
+						.contentType(MediaType.APPLICATION_JSON)
+						.header("Authorization", "Bearer " + token)
+						.content("{\"text\":\"I want to pay online\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.state").value("AWAITING_CONFIRMATION"));
+
+		ShipmentEntity shipment = conversation.getNdrEvent().getShipment();
+		shipment.setPaymentMode("PREPAID");
+		shipmentRepository.saveAndFlush(shipment);
+
+		mockMvc.perform(post("/api/conversations/{id}/messages", conversation.getId())
+						.contentType(MediaType.APPLICATION_JSON)
+						.header("Authorization", "Bearer " + token)
+						.content("{\"text\":\"Yes, please\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.state").value("AWAITING_CUSTOMER"));
+
+		verify(tmsClient, never()).postPaymentSwitch(
+				eq(shipment.getAwb()),
+				any(PaymentSwitchRequest.class),
+				anyString()
+		);
+		var execution = actionExecutionRepository
+				.findByConversation_IdOrderByCreatedAtDesc(conversation.getId())
+				.get(0);
+		assertEquals(ActionStatus.FAILED, execution.getStatus());
+	}
+
+	@Test
 	void shipmentTimelineCanResolveTimeoutOnlyWithMatchingSuccessEvidence()
 			throws Exception {
 		ConversationEntity conversation = awaitingConfirmedReattempt("reconciled");

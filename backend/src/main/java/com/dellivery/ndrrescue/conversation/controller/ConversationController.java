@@ -7,6 +7,7 @@ import com.dellivery.ndrrescue.conversation.dto.ConversationResponse;
 import com.dellivery.ndrrescue.conversation.dto.SendMessageRequest;
 import com.dellivery.ndrrescue.conversation.dto.StartConversationRequest;
 import com.dellivery.ndrrescue.conversation.service.ConversationService;
+import com.dellivery.ndrrescue.customerchat.service.CustomerChatProvisioningService;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -23,9 +24,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class ConversationController {
 
     private final ConversationService conversationService;
+    private final CustomerChatProvisioningService customerChatProvisioningService;
 
-    public ConversationController(ConversationService conversationService) {
+    public ConversationController(
+            ConversationService conversationService,
+            CustomerChatProvisioningService customerChatProvisioningService
+    ) {
         this.conversationService = conversationService;
+        this.customerChatProvisioningService = customerChatProvisioningService;
     }
 
     @PostMapping
@@ -33,7 +39,7 @@ public class ConversationController {
     public ConversationResponse start(
             @Valid @RequestBody StartConversationRequest request
     ) {
-        return conversationService.startConversation(request.ndrId());
+        return customerChatProvisioningService.provisionForNdr(request.ndrId());
     }
 
     @PostMapping("/{id}/messages")

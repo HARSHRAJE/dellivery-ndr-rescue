@@ -1,6 +1,8 @@
 package com.dellivery.ndrrescue.ops;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -24,8 +26,14 @@ import com.dellivery.ndrrescue.conversation.enums.MessageSender;
 import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.conversation.service.ConversationService;
+import com.dellivery.ndrrescue.customerchat.entity.CustomerChatLinkEntity;
+import com.dellivery.ndrrescue.customerchat.repository.CustomerChatLinkRepository;
+import com.dellivery.ndrrescue.customerchat.service.CustomerChatLinkService;
+import com.dellivery.ndrrescue.customerchat.service.CustomerChatProvisioningService;
 import com.dellivery.ndrrescue.ndr.entity.NdrEventEntity;
 import com.dellivery.ndrrescue.ndr.repository.NdrEventRepository;
+import com.dellivery.ndrrescue.notification.repository.NotificationOutboxRepository;
+import com.dellivery.ndrrescue.notification.service.NotificationService;
 import com.dellivery.ndrrescue.shipment.entity.ShipmentEntity;
 import com.dellivery.ndrrescue.shipment.repository.ShipmentRepository;
 import com.dellivery.ndrrescue.tms.client.TmsClient;
@@ -74,6 +82,21 @@ class OpsApiIntegrationTests {
     private ActionExecutionRepository actionExecutionRepository;
 
     @Autowired
+    private CustomerChatLinkRepository customerChatLinkRepository;
+
+    @Autowired
+    private NotificationOutboxRepository notificationOutboxRepository;
+
+    @Autowired
+    private CustomerChatLinkService customerChatLinkService;
+
+    @Autowired
+    private CustomerChatProvisioningService customerChatProvisioningService;
+
+    @Autowired
+    private NotificationService notificationService;
+
+    @Autowired
     private ConversationService conversationService;
 
     @MockitoBean
@@ -81,6 +104,8 @@ class OpsApiIntegrationTests {
 
     @BeforeEach
     void clearOpsFixtures() {
+        notificationOutboxRepository.deleteAllInBatch();
+        customerChatLinkRepository.deleteAllInBatch();
         actionExecutionRepository.deleteAllInBatch();
         messageRepository.deleteAllInBatch();
         conversationRepository.deleteAllInBatch();
@@ -94,6 +119,174 @@ class OpsApiIntegrationTests {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/ops/dashboard/metrics"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void customerChatLinkLoadsOnlyCustomerVisibleMessagesAndAcceptsReplies()
+            throws Exception {
+        ConversationEntity conversation = createConversation(
+                "customer-chat",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        saveMessage(conversation, MessageSender.AI, "Would you like another attempt?");
+        saveMessage(conversation, MessageSender.SYSTEM, "Private OPS handoff note.");
+        var link = customerChatLinkService.createIfMissing(conversation).orElseThrow();
+
+        mockMvc.perform(get("/api/customer/chat/{token}", link.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerName")
+                        .value("Customer customer-chat"))
+                .andExpect(jsonPath("$.shipmentAwb")
+                        .value(conversation.getNdrEvent().getShipment().getAwb()))
+                .andExpect(jsonPath("$.conversationStatus").value("AWAITING_CUSTOMER"))
+                .andExpect(jsonPath("$.messages.length()").value(1))
+                .andExpect(jsonPath("$.messages[0].sender").value("AI"))
+                .andExpect(jsonPath("$.messages[0].message")
+                        .value("Would you like another attempt?"));
+
+        mockMvc.perform(post(
+                                "/api/customer/chat/{token}/messages",
+                                link.token()
+                        )
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"Hello\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(3))
+                .andExpect(jsonPath("$.messages[1].sender").value("CUSTOMER"))
+                .andExpect(jsonPath("$.messages[1].message").value("Hello"));
+
+        mockMvc.perform(get(
+                                "/api/customer/chat/{token}/messages",
+                                link.token()
+                        ))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test
+    void opsCanRetrieveAnActiveChatLinkButCustomerTokenIsNeverStoredInOutbox()
+            throws Exception {
+        ConversationEntity conversation = createConversation(
+                "customer-chat-ops-link",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        var link = customerChatLinkService.createIfMissing(conversation).orElseThrow();
+        notificationService.enqueueCustomerChatLink(link.entity(), link.chatUrl());
+        var outbox = notificationOutboxRepository
+                .findByCustomerChatLink_Id(link.entity().getId())
+                .orElseThrow();
+
+        assertFalse(outbox.getEncryptedPayload().contains(link.token()));
+
+        mockMvc.perform(get(
+                                "/api/ops/customer-chat-links/conversations/{id}",
+                                conversation.getId()
+                        )
+                        .header("Authorization", "Bearer " + opsToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chatUrl").value(link.chatUrl()))
+                .andExpect(jsonPath("$.linkStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.notificationStatus").value("PENDING"));
+
+        mockMvc.perform(get(
+                        "/api/ops/customer-chat-links/conversations/{id}",
+                        conversation.getId()
+                ))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void opsLinkRequestCreatesLinkForAnExistingConversationWithoutOne() throws Exception {
+        ConversationEntity conversation = createConversation(
+                "customer-chat-legacy",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        assertTrue(customerChatLinkRepository
+                .findByConversation_Id(conversation.getId())
+                .isEmpty());
+
+        mockMvc.perform(get(
+                                "/api/ops/customer-chat-links/conversations/{id}",
+                                conversation.getId()
+                        )
+                        .header("Authorization", "Bearer " + opsToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chatUrl").isNotEmpty())
+                .andExpect(jsonPath("$.linkStatus").value("ACTIVE"));
+
+        var link = customerChatLinkRepository
+                .findByConversation_Id(conversation.getId())
+                .orElseThrow();
+        assertTrue(notificationOutboxRepository
+                .findByCustomerChatLink_Id(link.getId())
+                .isPresent());
+    }
+
+    @Test
+    void expiredCustomerChatLinkIsRejected() throws Exception {
+        ConversationEntity conversation = createConversation(
+                "customer-chat-expired",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        var link = customerChatLinkService.createIfMissing(conversation).orElseThrow();
+        CustomerChatLinkEntity expired = link.entity();
+        expired.setExpiresAt(java.time.Instant.now().minusSeconds(1));
+        customerChatLinkRepository.saveAndFlush(expired);
+
+        mockMvc.perform(get("/api/customer/chat/{token}", link.token()))
+                .andExpect(status().isGone());
+    }
+
+    @Test
+    void duplicateNdrProvisioningCreatesOnlyOneConversationLinkAndNotification() {
+        ShipmentEntity shipment = new ShipmentEntity();
+        shipment.setAwb("customer-chat-idempotency-" + UUID.randomUUID());
+        shipment.setCustomerName("Customer idempotency");
+        shipment = shipmentRepository.saveAndFlush(shipment);
+        NdrEventEntity ndrEvent = createNdrForShipment(
+                shipment,
+                "customer-chat-idempotency",
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE"
+        );
+
+        customerChatProvisioningService.provisionForNdr(ndrEvent.getTmsNdrId());
+        customerChatProvisioningService.provisionForNdr(ndrEvent.getTmsNdrId());
+
+        ConversationEntity conversation = conversationRepository
+                .findByNdrEvent_TmsNdrId(ndrEvent.getTmsNdrId())
+                .orElseThrow();
+        assertEquals(1, conversationRepository.count());
+        assertEquals(1, messageRepository.count());
+        assertEquals(1, customerChatLinkRepository.count());
+        assertEquals(1, notificationOutboxRepository.count());
+        assertEquals(
+                conversation.getId(),
+                customerChatLinkRepository.findByConversation_Id(conversation.getId())
+                        .orElseThrow()
+                        .getConversation()
+                        .getId()
+        );
     }
 
     @Test

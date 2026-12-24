@@ -46,6 +46,16 @@ ingestion:
   initial-delay-ms: ${INGESTION_INITIAL_DELAY_MS:10000}
   poll-interval-ms: ${INGESTION_POLL_INTERVAL_MS:300000}
 
+customer-chat:
+  frontend-base-url: ${CUSTOMER_CHAT_FRONTEND_BASE_URL:http://localhost:3000}
+  notification-encryption-key-base64: ${CUSTOMER_CHAT_NOTIFICATION_KEY_BASE64:}
+
+notification:
+  outbox:
+    enabled: ${NOTIFICATION_OUTBOX_ENABLED:true}
+    initial-delay-ms: ${NOTIFICATION_OUTBOX_INITIAL_DELAY_MS:5000}
+    poll-interval-ms: ${NOTIFICATION_OUTBOX_POLL_INTERVAL_MS:5000}
+
 security:
   ops:
     username: ${OPS_USERNAME:}
@@ -60,3 +70,4 @@ ai:
     api-key: ${GROQ_API_KEY}
     model: ${GROQ_MODEL:openai/gpt-oss-20b}
     base-url: https://api.groq.com/openai/v1
+    request-timeout-ms: ${GROQ_REQUEST_TIMEOUT_MS:12000}

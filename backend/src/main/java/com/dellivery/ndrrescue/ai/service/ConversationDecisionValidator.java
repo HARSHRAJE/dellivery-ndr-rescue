@@ -24,6 +24,26 @@ public class ConversationDecisionValidator {
                     + "(?:updated|scheduled|changed|processed|returned|delivered))\\b"
                     + "|(?:सफलतापूर्वक|हो गया|कर दिया|செய்துவிட்டோம்|மாற்றிவிட்டோம்|முடிந்துவிட்டது)"
     );
+    private static final Pattern UNSUPPORTED_DELIVERY_STATUS = Pattern.compile(
+            "(?iu)\\b(?:out\\s+for\\s+delivery|in\\s+transit|on\\s+(?:the|its)\\s+way|delivered"
+                    + "|arriv(?:e|es|ed|ing)\\s+(?:today|tomorrow|soon)"
+                    + "|(?:estimated|expected)\\s+delivery"
+                    + "|courier\\s+(?:is\\s+)?(?:nearby|dispatched)"
+                    + "|(?:delivery|shipment|order|parcel|package)\\s+(?:is|was|has been|will be)"
+                    + "\\s+(?:scheduled|delayed|expected|arriving|"
+                    + "at\\s+the\\s+(?:local\\s+)?(?:hub|facility|warehouse))"
+                    + "|(?:order|shipment|parcel|package)\\s+(?:is|was|currently)\\s+"
+                    + "(?:at|near)\\s+(?:the\\s+)?(?:local\\s+)?(?:hub|facility|warehouse)"
+                    + "|डिलीवरी\\s+के\\s+लिए\\s+निकल|रास्ते\\s+में\\s+है|"
+                    + "(?:डिलीवर|वितरित)\\s+हो\\s+गया|आज\\s+पहुंचेगा|कल\\s+पहुंचेगा|"
+                    + "डिलीवर\\s+हो\\s+चुका"
+                    + "|raaste\\s+mein\\s+hai|deliver\\s+ho\\s+gaya|"
+                    + "(?:parcel|order|shipment)\\s+(?:(?:aaj|kal)\\s+)?"
+                    + "(?:aa\\s+raha\\s+hai|aa\\s+rahi\\s+hai|pahunch\\s+gaya|aa\\s+gaya)|"
+                    + "aaj\\s+(?:pahunch|aa)\\s+jayega|kal\\s+(?:pahunch|aa)\\s+jayega"
+                    + "|வழியில்\\s+உள்ளது|டெலிவரிக்கு\\s+வெளியே|"
+                    + "டெலிவரி\\s+ஆகிவிட்டது|இன்று\\s+வரும்|நாளை\\s+வரும்)\\b"
+    );
     private static final double MIN_CONFIDENCE = 0.6;
     private static final int MAX_REPLY_LENGTH = 2000;
     private static final Set<String> SUPPORTED_LANGUAGES =
@@ -61,6 +81,15 @@ public class ConversationDecisionValidator {
         if (COMPENSATION_PROMISE.matcher(decision.reply()).find()
                 || COMPLETED_ACTION_CLAIM.matcher(decision.reply()).find()) {
             throw new IllegalStateException("LLM returned an unsafe customer-facing reply");
+        }
+        if (UNSUPPORTED_DELIVERY_STATUS.matcher(decision.reply()).find()) {
+            throw new IllegalStateException(
+                    "LLM returned an unsupported delivery status claim"
+            );
+        }
+        if (decision.intent() == CustomerIntent.SWITCH_TO_PREPAID
+                && !"COD".equalsIgnoreCase(context.paymentMode())) {
+            return clarificationDecision(decision.language(), decision.confidence());
         }
 
         boolean confirmationReceived = isConfirmationReceived(

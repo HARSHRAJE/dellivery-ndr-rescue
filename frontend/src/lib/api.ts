@@ -6,7 +6,8 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  if (typeof window !== "undefined") {
+  const isCustomerChatRequest = config.url?.startsWith("/api/customer/chat/") ?? false;
+  if (typeof window !== "undefined" && !isCustomerChatRequest) {
     const token = window.localStorage.getItem("access_token");
     if (token) config.headers.Authorization = `Bearer ${token}`;
   }
@@ -16,7 +17,13 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 && typeof window !== "undefined") {
+    const isCustomerChatRequest =
+      error.config?.url?.startsWith("/api/customer/chat/") ?? false;
+    if (
+      error.response?.status === 401 &&
+      typeof window !== "undefined" &&
+      !isCustomerChatRequest
+    ) {
       window.localStorage.removeItem("access_token");
       if (window.location.pathname !== "/login") {
         window.location.replace(new URL("/login", window.location.origin));

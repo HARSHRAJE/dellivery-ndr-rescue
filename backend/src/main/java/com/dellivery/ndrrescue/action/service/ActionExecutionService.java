@@ -250,6 +250,16 @@ public class ActionExecutionService {
             );
         }
         ActionType actionType = actionType(requestedAction);
+        if (requestedAction == ProposedAction.SWITCH_PAYMENT_MODE
+                && !"COD".equalsIgnoreCase(
+                        conversation.getNdrEvent().getShipment().getPaymentMode()
+                )) {
+            return rejectBeforeExecution(
+                    conversation,
+                    actionType,
+                    "Payment mode can only be switched from COD"
+            );
+        }
         final JsonNode pendingDetails;
         try {
             pendingDetails = parsePendingDetails(conversation.getPendingActionDetails());

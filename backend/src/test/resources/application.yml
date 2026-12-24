@@ -14,3 +14,6 @@ spring:
           time_zone: Asia/Kolkata
 ingestion:
   polling-enabled: false
+notification:
+  outbox:
+    enabled: false

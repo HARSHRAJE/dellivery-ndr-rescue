@@ -13,7 +13,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ops/page-state";
+import { OpsChatLinkPanel } from "@/components/customer-chat/ops-chat-link-panel";
 import { api, getErrorMessage } from "@/lib/api";
+import type { CustomerChatLinkInfo } from "@/types/customer-chat";
 import type { NdrDetails } from "@/types/ndr";
 import type { ConversationDetail } from "@/types/ops";
 
@@ -21,6 +23,9 @@ export default function ConversationDetailPage() {
   const params = useParams<{ id: string }>();
   const id = params.id;
   const [conversation, setConversation] = useState<ConversationDetail | null>(null);
+  const [chatLinkInfo, setChatLinkInfo] = useState<CustomerChatLinkInfo | null>(null);
+  const [chatLinkLoading, setChatLinkLoading] = useState(true);
+  const [chatLinkError, setChatLinkError] = useState("");
   const [shipmentDetails, setShipmentDetails] = useState<NdrDetails | null>(null);
   const [shipmentError, setShipmentError] = useState("");
   const [message, setMessage] = useState("");
@@ -41,6 +46,21 @@ export default function ConversationDetailPage() {
         if (!active) return;
         setConversation(response);
         setError("");
+        void api.get<CustomerChatLinkInfo>(
+          `/api/ops/customer-chat-links/conversations/${id}`,
+        )
+          .then((chatResponse) => {
+            if (active) {
+              setChatLinkInfo(chatResponse.data);
+              setChatLinkError("");
+            }
+          })
+          .catch((requestError: unknown) => {
+            if (active) setChatLinkError(getErrorMessage(requestError));
+          })
+          .finally(() => {
+            if (active) setChatLinkLoading(false);
+          });
         return api.get<NdrDetails>(`/api/ndr/${encodeURIComponent(response.ndrId)}`)
           .then((ndrResponse) => {
             if (active) {
@@ -61,7 +81,7 @@ export default function ConversationDetailPage() {
     return () => {
       active = false;
     };
-  }, [fetchConversation]);
+  }, [fetchConversation, id]);
 
   async function load() {
     setLoading(true);
@@ -242,6 +262,11 @@ export default function ConversationDetailPage() {
               )}
             </div>
           </section>
+          <OpsChatLinkPanel
+            linkInfo={chatLinkInfo}
+            loading={chatLinkLoading}
+            error={chatLinkError}
+          />
           <section className="panel h-fit">
             <div className="border-b border-slate-100 px-5 py-4">
               <h2 className="font-semibold">Action timeline</h2>

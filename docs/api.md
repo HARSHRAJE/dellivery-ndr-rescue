@@ -1,0 +1,196 @@
+# API reference
+
+The backend base URL defaults to `http://localhost:8080`. The Next.js app
+proxies `/api/**` to that origin in local development.
+
+## Authentication
+
+### `POST /api/auth/login`
+
+No authentication required. Request:
+
+```json
+{
+  "username": "ops",
+  "password": "<OPS_PASSWORD>"
+}
+```
+
+Response:
+
+```json
+{
+  "accessToken": "<signed-jwt>",
+  "tokenType": "Bearer",
+  "expiresIn": 900
+}
+```
+
+Use the token in `Authorization: Bearer <accessToken>` for protected OPS
+routes. The configured token lifetime is in seconds. Invalid credentials
+return `401`.
+
+## OPS endpoints
+
+All `/api/ops/**` routes require the OPS JWT.
+
+### `GET /api/ops/dashboard/metrics`
+
+Returns aggregate counts:
+
+```json
+{
+  "totalNdrs": 2000,
+  "openNdrs": 650,
+  "totalConversations": 1500,
+  "rescuedShipments": 650,
+  "rtoCount": 120,
+  "pendingConversations": 150,
+  "humanTakeovers": 30,
+  "rescueRate": 32.5
+}
+```
+
+Values above are illustrative. Rescue rate is a percentage.
+
+### `GET /api/ops/ndr`
+
+Returns a database-paginated NDR list. Query parameters:
+
+| Parameter | Meaning |
+| --- | --- |
+| `page` | Zero-based page; defaults to `0` |
+| `size` | Page size; defaults to `20`, maximum `100` |
+| `status` | NDR status |
+| `reason` | NDR reason |
+| `paymentMode` | Payment mode |
+| `city` | City |
+| `awb` | Partial AWB match |
+| `conversationState` | Conversation state |
+
+Example: `/api/ops/ndr?page=0&size=20&paymentMode=COD`
+
+Each item has `ndrId`, `awb`, `customerName`, `reason`, `paymentMode`,
+`status`, `city`, `conversationState`, and `conversationId`. The page response
+has `content`, `totalElements`, `totalPages`, `page`, and `size`.
+
+### `GET /api/ops/conversations`
+
+Returns a database-paginated conversation list. Supports `page` and `size`
+(same defaults and maximum as NDRs), plus optional `state`, `language`,
+`humanTakeover`, `reason`, partial `awb`, `createdFrom`, and `createdTo`
+(inclusive ISO dates, `YYYY-MM-DD`). Items include conversation ID, AWB,
+customer name, NDR reason, language, state, takeover status, last message, and
+created/updated timestamps.
+
+### `GET /api/ops/conversations/{conversationId}`
+
+Returns conversation identity and state, ordered messages, and action status
+history.
+
+### `GET /api/ops/customer-chat-links/conversations/{conversationId}`
+
+Returns the customer chat URL, link status, notification status, and expiry.
+This OPS-only endpoint ensures a link exists before returning its information.
+Treat the URL as a customer credential and share it only through the intended
+OPS workflow.
+
+### Conversation controls
+
+- `POST /api/ops/conversations/{id}/messages` — body `{"text":"<reply>"}`;
+  saves an OPS message; returns `204 No Content`.
+- `POST /api/ops/conversations/{id}/takeover` — pauses AI handling and clears
+  an unexecuted pending proposal; returns `204 No Content`.
+- `POST /api/ops/conversations/{id}/resume` — resumes AI handling; returns
+  `204 No Content`.
+
+### Unknown actions
+
+- `GET /api/ops/actions/unknown` — returns unresolved write attempts with
+  action ID, conversation ID, AWB, action type, status, error, and timestamps.
+- `POST /api/ops/actions/{actionId}/reconcile` — checks the TMS shipment
+  timeline and returns the reconciled action record. It does not repeat the
+  write.
+
+## Customer chat endpoints
+
+These endpoints do not require an OPS JWT. The path token is the credential;
+links can expire or be revoked. Do not expose the token in logs or analytics.
+
+### `GET /api/customer/chat/{token}`
+
+Validates the link and returns minimal chat data:
+
+```json
+{
+  "customerName": "Rahul",
+  "shipmentAwb": "AWB101",
+  "conversationStatus": "AWAITING_CUSTOMER",
+  "messages": [
+    {
+      "sender": "AI",
+      "message": "Can we arrange another delivery attempt?",
+      "createdAt": "2026-12-24T12:00:00"
+    }
+  ]
+}
+```
+
+The response excludes phone numbers, addresses, system messages, and internal
+conversation metadata.
+
+### `GET /api/customer/chat/{token}/messages`
+
+Returns the ordered customer-visible message array. The web client polls this
+endpoint while the chat is open.
+
+### `POST /api/customer/chat/{token}/messages`
+
+Submits a customer message (1–2,000 non-blank characters):
+
+```json
+{
+  "message": "Please deliver tomorrow."
+}
+```
+
+Returns the updated chat response, including the resulting visible messages.
+Invalid, expired, or revoked links are rejected.
+
+## Core and ingestion endpoints
+
+The NDR and shipment read routes accept `ROLE_OPS` or `SCOPE_ndr.read`. Core
+conversation and action routes require an OPS JWT.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/ndr?status=OPEN&page=0&size=20` | Paginated NDR read; size maximum `100`; requires `ROLE_OPS` or `SCOPE_ndr.read` |
+| `GET /api/ndr/{ndrId}` | NDR details; requires `ROLE_OPS` or `SCOPE_ndr.read` |
+| `GET /api/shipments/{awb}` | Shipment details; requires `ROLE_OPS` or `SCOPE_ndr.read` |
+| `POST /api/conversations` | Create or return a conversation for `{"ndrId":"<ndr-id>"}`; returns `201` |
+| `GET /api/conversations/{id}` | Conversation details |
+| `GET /api/conversations/{id}/messages` | Ordered message history |
+| `GET /api/conversations/{id}/actions` | Action timeline |
+| `POST /api/conversations/{id}/messages` | Submit `{"text":"<message>"}` to conversation processing |
+| `POST /api/conversations/{id}/takeover` | Hand a conversation to OPS |
+| `POST /api/conversations/{id}/address` | Submit `line1`, `landmark`, `city`, and `pincode` |
+| `GET /api/actions/{id}` | Action execution details |
+| `GET /api/actions/conversation/{conversationId}` | Conversation action executions |
+| `POST /api/actions/{id}/reconcile` | Reconcile with `{"outcome":"CONFIRMED_SUCCESS"}` or `{"outcome":"CONFIRMED_NOT_APPLIED"}` |
+
+### `POST /api/ingestion/ndr`
+
+Triggers a TMS NDR synchronization. Requires
+`Authorization: Bearer <INGESTION_API_TOKEN>` and no request body. Returns
+sync counts such as pages/records fetched and inserted/updated/failed. Automatic
+polling is enabled by default and can be configured through the ingestion
+environment variables.
+
+## Safety notes
+
+- Shipment actions require explicit confirmation and server-side eligibility
+  checks; do not infer a delivery outcome from the model response.
+- Action idempotency is persisted before TMS writes. Ambiguous results remain
+  unknown until TMS evidence or OPS reconciliation resolves them.
+- Customer messages and PII are not intended for application logs or model
+  prompts without the documented redaction controls.

@@ -169,6 +169,7 @@ public class SecurityConfiguration {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers("/api/customer/chat/**").permitAll()
                         .requestMatchers("/api/ndr", "/api/ndr/**", "/api/shipments/**")
                         .hasAnyAuthority("SCOPE_ndr.read", "ROLE_OPS")
                         .requestMatchers("/api/conversations", "/api/conversations/**")

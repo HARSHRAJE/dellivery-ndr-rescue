@@ -1,5 +1,94 @@
 # Delivery NDR Rescue
 
+Delivery NDR Rescue ingests non-delivery reports (NDRs) from a TMS, helps
+operations teams manage rescue conversations, and provides customers with a
+token-protected chat to respond to delivery issues. The application consists
+of a Next.js web app and a Spring Boot API backed by PostgreSQL.
+
+See the [system architecture](docs/architecture.md) and
+[API reference](docs/api.md) for implementation details.
+
+## Screenshots
+
+These screenshots show the UI with synthetic demo data; they are illustrative
+and do not show live customer or shipment records.
+
+### OPS dashboard
+
+![OPS dashboard with sample metrics](docs/screenshots/ops-dashboard.png)
+
+### Customer chat
+
+![Customer chat with synthetic conversation data](docs/screenshots/customer-chat.png)
+
+## Local setup
+
+### Prerequisites
+
+- JDK 21
+- Node.js and npm
+- Docker with the Compose plugin
+- TMS API credentials and a Groq API key
+
+### Configure environment
+
+From the repository root, copy the example environment file and replace its
+placeholder values with development credentials:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Set a unique `OPS_PASSWORD` with at least 12 characters and a valid
+Base64-encoded `JWT_SECRET_BASE64` containing at least 32 random bytes. Keep
+`.env` private; it is ignored by Git. Spring Boot does not load `.env`
+automatically.
+
+Start the local PostgreSQL and Redis services:
+
+```powershell
+docker compose up -d
+docker compose ps
+```
+
+### Run the backend
+
+In a PowerShell terminal at the repository root, load the `.env` values into
+that terminal's process environment and start Spring Boot:
+
+```powershell
+Get-Content .env | ForEach-Object {
+    if ($_ -match '^\s*([^#=]+)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), 'Process')
+    }
+}
+Set-Location backend
+.\gradlew.bat bootRun
+```
+
+The backend listens on port `8080`. Its default datasource is
+`jdbc:postgresql://localhost:5432/ndr_rescue`.
+
+### Run the frontend
+
+In a second terminal:
+
+```powershell
+Set-Location frontend
+npm install
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). Next.js proxies `/api/**`
+to `http://localhost:8080` by default; set `NEXT_PUBLIC_API_BASE_URL` in
+`frontend/.env.local` to use another backend origin. Sign in with the
+`OPS_USERNAME` and `OPS_PASSWORD` configured in `.env`.
+
+Database migrations are reviewed SQL files under `database/migrations` and
+are not automatically applied. The development Hibernate setting may update
+the local schema at startup; review the migration and schema-management notes
+before deploying to production.
+
 ## Ops dashboard authentication
 
 Configure a unique ops username and strong password (`OPS_USERNAME` and
@@ -60,6 +149,25 @@ automatic sync, or override `INGESTION_INITIAL_DELAY_MS` and
 `INGESTION_POLL_INTERVAL_MS` as needed. The dashboard reads the synchronized
 database records; it does not query the TMS directly.
 
+## Customer chat links
+
+Each ingested NDR gets one conversation and one seven-day customer chat link.
+Duplicate ingestion reuses the existing conversation and link. The
+`customer_chat_links` table stores only the SHA-256 token hash; the demo
+notification outbox stores the chat URL encrypted with AES-GCM. By default, its
+key is derived from the JWT signing secret using a separate HMAC context. Set
+`CUSTOMER_CHAT_NOTIFICATION_KEY_BASE64` to a separate Base64-encoded 32-byte
+key if desired. Keep that key stable to preserve access to queued demo links.
+
+The customer uses `GET /api/customer/chat/{token}`,
+`GET /api/customer/chat/{token}/messages`, and
+`POST /api/customer/chat/{token}/messages` without an OPS JWT; the unguessable
+token is the credential. Expired and revoked links are rejected. The customer
+response excludes system messages, phone numbers, addresses, and internal
+conversation metadata. OPS can retrieve and copy/open the demo link from the
+NDR detail drawer or conversation workspace. The demo notification channel
+does not send SMS or WhatsApp messages.
+
 ## Conversations
 
 The ops JWT also protects conversation endpoints:
@@ -80,11 +188,16 @@ The ops JWT also protects conversation endpoints:
 The initial message uses a deterministic template. Groq is the active AI
 provider by default. Set `GROQ_API_KEY` and `GROQ_MODEL` in the ignored root
 `.env`; Spring Boot receives them through the existing PowerShell
-environment-loading step. The mock provider is selected in tests. Groq receives
+environment-loading step. `GROQ_REQUEST_TIMEOUT_MS` defaults to 12000 and bounds
+the complete provider request, including retries. The mock provider is selected
+in tests. Groq receives
 the NDR reason, courier remark, attempt number, payment mode, preferred
 language, conversation state, pending action details, redacted history, and
-the redacted latest customer message. It does not receive shipment phone
-numbers or full addresses.
+the redacted latest customer message. History is capped to the latest 20
+messages and 12000 characters; context fields are capped at 2000 characters.
+Live tracking questions bypass Groq and receive a deterministic response that
+does not assert a status. Groq does not receive shipment phone numbers or full
+addresses.
 
 Shipment actions require explicit customer confirmation. The reattempt flow
 requires a date and a `morning`, `afternoon`, or `evening` slot; dates must be
@@ -151,6 +264,8 @@ The reviewed SQL migrations are
 [`2026-12-23_add_conversation_confirmation_details.sql`](./database/migrations/2026-12-23_add_conversation_confirmation_details.sql),
 [`2026-12-23_add_conversation_handoff_state.sql`](./database/migrations/2026-12-23_add_conversation_handoff_state.sql),
 and [`2026-12-23_create_action_executions.sql`](./database/migrations/2026-12-23_create_action_executions.sql).
+The customer chat schema is in
+[`2026-12-24_create_customer_chat_links.sql`](./database/migrations/2026-12-24_create_customer_chat_links.sql).
 Apply them through the database deployment process after checking the target
 schema; none is run automatically. The current development
 Hibernate `ddl-auto=update` setting may still update a local schema at startup.

@@ -13,6 +13,7 @@ import com.dellivery.ndrrescue.ai.enums.ProposedAction;
 import com.dellivery.ndrrescue.ai.config.GroqConfig;
 import com.dellivery.ndrrescue.conversation.enums.ConversationState;
 import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -96,7 +97,8 @@ class GroqClientTest {
                             .defaultHeader("Authorization", "Bearer local-test-key")
                             .build(),
                     objectMapper,
-                    "openai/gpt-oss-20b"
+                    "openai/gpt-oss-20b",
+                    12_000
             );
             ConversationDecision decision = client.generateDecision(
                     new ConversationContext(
@@ -160,7 +162,8 @@ class GroqClientTest {
                             .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
                             .build(),
                     objectMapper,
-                    "openai/gpt-oss-20b"
+                    "openai/gpt-oss-20b",
+                    12_000
             );
             assertThrows(
                     LlmProviderException.class,
@@ -179,6 +182,60 @@ class GroqClientTest {
                             "Please deliver tomorrow"
                     )
             );
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void convertsRequestTimeoutToProviderFailure() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat/completions", exchange -> {
+            try {
+                Thread.sleep(500);
+                byte[] response = "{}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, response.length);
+                try (var responseBody = exchange.getResponseBody()) {
+                    responseBody.write(response);
+                }
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            } catch (IOException ignored) {
+                // The client has already timed out and closed this connection.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+
+        try {
+            GroqClient client = new GroqClient(
+                    WebClient.builder()
+                            .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
+                            .build(),
+                    new ObjectMapper(),
+                    "openai/gpt-oss-20b",
+                    50
+            );
+
+            LlmProviderException exception = assertThrows(
+                    LlmProviderException.class,
+                    () -> client.generateDecision(
+                            new ConversationContext(
+                                    "CUSTOMER_NOT_REACHABLE",
+                                    null,
+                                    1,
+                                    "COD",
+                                    "en",
+                                    ConversationState.AWAITING_CUSTOMER.name(),
+                                    null,
+                                    null,
+                                    List.of()
+                            ),
+                            "Where is my parcel?"
+                    )
+            );
+            assertEquals("Groq request timed out", exception.getMessage());
         } finally {
             server.stop(0);
         }
