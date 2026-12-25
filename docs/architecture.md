@@ -38,10 +38,10 @@ flowchart LR
   privacy-filtered NDR records, redacted conversations, action outcomes, and
   aggregate metrics without a login. OPS clients can use a short-lived JWT for
   full customer-level records and operational actions.
-- **Ingestion:** The scheduler polls the TMS for open NDRs and upserts shipment
-  and NDR records. A separate bearer-token-protected ingestion endpoint can
-  trigger a sync. Conversation provisioning is idempotent for each NDR and
-  creates the customer-chat link and notification-outbox record.
+- **Ingestion:** The scheduler polls the TMS for NDRs across all statuses and
+  upserts shipment and NDR records. A separate bearer-token-protected ingestion
+  endpoint can trigger a sync. Conversation provisioning is idempotent for
+  each NDR and creates the customer-chat link and notification-outbox record.
 - **Conversation and customer chat:** OPS conversation actions require an OPS
   JWT. Customer chat endpoints are public to the network but require the
   unguessable link token; the database stores its hash. Customer responses

@@ -23,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 class TmsClientTest {
 
     @Test
-    void ndrIngestionRequestsOpenRecordsWithPagination() throws Exception {
+    void ndrIngestionRequestsAllStatusesWithPagination() throws Exception {
         AtomicReference<String> requestTarget = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/ndr", exchange -> {
@@ -42,7 +42,7 @@ class TmsClientTest {
         try {
             var page = client(server).getNdrsPage(1, 50);
 
-            assertEquals("/v1/ndr?status=open&page=1&per_page=50", requestTarget.get());
+            assertEquals("/v1/ndr?page=1&per_page=50", requestTarget.get());
             assertEquals(1, page.page());
             assertEquals(50, page.perPage());
             assertEquals(0, page.total());

@@ -194,10 +194,10 @@ remains protected separately by `INGESTION_API_TOKEN`.
 - Configure `GROQ_API_KEY`, `GROQ_MODEL`, and `GROQ_REQUEST_TIMEOUT_MS` in the
   ignored local `.env`; the API key must never be committed or shared.
 
-The backend polls the TMS for open NDRs after startup and every five minutes,
-then upserts them into PostgreSQL for the OPS dashboard. The poll follows the
-TMS pagination and rate limit. Set `INGESTION_POLLING_ENABLED=false` to disable
-automatic sync, or override `INGESTION_INITIAL_DELAY_MS` and
+The backend polls the TMS for NDRs across all statuses after startup and every
+five minutes, then upserts them into PostgreSQL for the dashboard. The poll
+follows TMS pagination and rate limits. Set `INGESTION_POLLING_ENABLED=false`
+to disable automatic sync, or override `INGESTION_INITIAL_DELAY_MS` and
 `INGESTION_POLL_INTERVAL_MS` as needed. The dashboard reads the synchronized
 database records; it does not query the TMS directly.
 

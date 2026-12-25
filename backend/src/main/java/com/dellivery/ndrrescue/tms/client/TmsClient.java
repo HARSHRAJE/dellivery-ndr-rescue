@@ -50,7 +50,6 @@ public class TmsClient {
         return withRetries(() -> tmsWebClient.get()
                 .uri(uriBuilder -> uriBuilder
                         .path("/v1/ndr")
-                        .queryParam("status", "open")
                         .queryParam("page", page)
                         .queryParam("per_page", perPage)
                         .build())
