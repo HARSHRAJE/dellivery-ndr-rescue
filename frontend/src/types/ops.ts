@@ -17,6 +17,37 @@ export type DashboardMetrics = {
   rescueRate: number;
 };
 
+export type EvaluatorNdrItem = {
+  ndrId: string;
+  customerNameMasked: string;
+  phoneNumberMasked: string;
+  reason: string | null;
+  attemptNo: number | null;
+  status: string;
+  conversationState: string | null;
+};
+
+export type EvaluatorMessage = {
+  sender: string;
+  text: string;
+  createdAt: string;
+};
+
+export type EvaluatorAction = {
+  actionType: string;
+  status: string;
+  createdAt: string;
+};
+
+export type EvaluatorConversation = {
+  ndrId: string;
+  state: string;
+  language: string | null;
+  humanTakeover: boolean;
+  messages: EvaluatorMessage[];
+  actions: EvaluatorAction[];
+};
+
 export type NdrItem = {
   ndrId: string;
   awb: string;

@@ -117,8 +117,114 @@ class OpsApiIntegrationTests {
     void opsRoutesRequireTheExistingOpsJwt() throws Exception {
         mockMvc.perform(get("/api/ops/ndr"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/ops/conversations"))
+                .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/ops/dashboard/metrics"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/ops/actions/1/reconcile"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void customerRecordAndActionRoutesRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/ndr"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/shipments/{awb}", "AWB-1"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/conversations"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/actions/{id}", 1))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void evaluatorCanReadAggregateMetricsWithoutAccessToCustomerRecords()
+            throws Exception {
+        mockMvc.perform(get("/api/evaluator/metrics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalNdrs").value(0))
+                .andExpect(jsonPath("$.customerName").doesNotExist())
+                .andExpect(jsonPath("$.customerPhone").doesNotExist());
+    }
+
+    @Test
+    void evaluatorNdrAndConversationResponsesMaskCustomerAndShipmentDetails()
+            throws Exception {
+        ConversationEntity conversation = createConversation(
+                "evaluator-privacy",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        ShipmentEntity shipment = conversation.getNdrEvent().getShipment();
+        shipment.setCustomerName("Private Evaluator Name");
+        shipment.setCustomerPhone("9876543210");
+        shipment.setAddressLine1("12 Example Street");
+        shipment.setPincode("411001");
+        shipmentRepository.saveAndFlush(shipment);
+        conversation.getNdrEvent().setAttemptNo(2);
+        ndrEventRepository.saveAndFlush(conversation.getNdrEvent());
+        String ndrId = conversation.getNdrEvent().getTmsNdrId();
+        String awb = shipment.getAwb();
+
+        saveMessage(
+                conversation,
+                MessageSender.CUSTOMER,
+                "Hi Private Evaluator Name, call me at 9876543210 about " + awb
+        );
+        saveMessage(
+                conversation,
+                MessageSender.AI,
+                "Please deliver to 12 Example Street, Pune 411001"
+        );
+        saveMessage(
+                conversation,
+                MessageSender.SYSTEM,
+                "Private internal note for Private Evaluator Name"
+        );
+        createAction(conversation, ActionType.REATTEMPT, ActionStatus.SUCCESS);
+
+        String ndrResponse = mockMvc.perform(get("/api/evaluator/ndr"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].ndrId").value(ndrId))
+                .andExpect(jsonPath("$.content[0].customerNameMasked")
+                        .value("Customer (masked)"))
+                .andExpect(jsonPath("$.content[0].phoneNumberMasked")
+                        .value("**********"))
+                .andExpect(jsonPath("$.content[0].reason")
+                        .value("CUSTOMER_NOT_REACHABLE"))
+                .andExpect(jsonPath("$.content[0].attemptNo").value(2))
+                .andExpect(jsonPath("$.content[0].awb").doesNotExist())
+                .andExpect(jsonPath("$.content[0].city").doesNotExist())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertFalse(ndrResponse.contains("Private Evaluator Name"));
+        assertFalse(ndrResponse.contains("9876543210"));
+        assertFalse(ndrResponse.contains(awb));
+        assertFalse(ndrResponse.contains("Example Street"));
+        assertFalse(ndrResponse.contains("411001"));
+
+        String conversationResponse = mockMvc.perform(
+                        get("/api/evaluator/ndr/{ndrId}/conversation", ndrId)
+                )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ndrId").value(ndrId))
+                .andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.actions[0].actionType").value("REATTEMPT"))
+                .andExpect(jsonPath("$.actions[0].status").value("SUCCESS"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertFalse(conversationResponse.contains("Private Evaluator Name"));
+        assertFalse(conversationResponse.contains("9876543210"));
+        assertFalse(conversationResponse.contains(awb));
+        assertFalse(conversationResponse.contains("Example Street"));
+        assertFalse(conversationResponse.contains("Pune"));
+        assertFalse(conversationResponse.contains("411001"));
     }
 
     @Test

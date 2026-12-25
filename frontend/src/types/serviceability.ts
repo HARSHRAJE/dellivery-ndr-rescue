@@ -12,9 +12,3 @@ export type ServiceabilityRecord = {
   source: string;
   updatedAt: string | null;
 };
-
-export type UpdateServiceabilityRequest = {
-  serviceable: boolean;
-  codAvailable: boolean;
-  prepaidAvailable: boolean;
-};

@@ -4,9 +4,10 @@
 
 ```mermaid
 flowchart LR
-    OPS[OPS user] --> WEB[Next.js web app]
+    EVALUATOR[Evaluator] --> WEB[Next.js read-only web app]
+    OPS[Authorized OPS client] -->|JWT| API[Spring Boot API]
     CUSTOMER[Customer] -->|Tokenized chat link| WEB
-    WEB -->|Same-origin /api proxy| API[Spring Boot API]
+    WEB -->|Aggregate metrics / PIN lookup / chat| API
 
     TMS[TMS API] <-->|NDR polling and guarded shipment updates| API
     API --> AUTH[Auth and OPS APIs]
@@ -30,12 +31,13 @@ flowchart LR
 
 ## Components and data flow
 
-- **Web app:** Next.js App Router serves the authenticated OPS console and
-  public customer chat page. Its `/api/**` rewrite forwards requests to the
+- **Web app:** Next.js App Router serves a public, read-only evaluator dashboard
+  and public customer chat page. Its `/api/**` rewrite forwards requests to the
   Spring Boot API.
-- **Authentication and OPS APIs:** OPS users sign in to receive a short-lived
-  JWT. Protected APIs provide dashboard metrics, paginated NDR and conversation
-  views, conversation controls, and unknown-action reconciliation.
+- **Authentication and OPS APIs:** The evaluator dashboard receives only
+  privacy-filtered NDR records, redacted conversations, action outcomes, and
+  aggregate metrics without a login. OPS clients can use a short-lived JWT for
+  full customer-level records and operational actions.
 - **Ingestion:** The scheduler polls the TMS for open NDRs and upserts shipment
   and NDR records. A separate bearer-token-protected ingestion endpoint can
   trigger a sync. Conversation provisioning is idempotent for each NDR and
@@ -61,6 +63,9 @@ described above.
 
 - The OPS JWT protects `/api/ops/**`, `/api/conversations/**`,
   `/api/actions/**`, and OPS shipment/NDR reads.
+- Public evaluator routes expose only allowlisted NDR fields, masked
+  identifiers, redacted conversation text, action outcomes, and metrics.
+  Full records and mutation routes remain protected.
 - Customer chat does not use OPS authentication. The per-conversation token
   grants access only to the minimal customer chat endpoints and may expire or
   be revoked.

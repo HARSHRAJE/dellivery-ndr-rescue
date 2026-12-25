@@ -26,9 +26,33 @@ Response:
 }
 ```
 
-Use the token in `Authorization: Bearer <accessToken>` for protected OPS
-routes. The configured token lifetime is in seconds. Invalid credentials
-return `401`.
+The configured token lifetime is in seconds. Invalid credentials return
+`401`. The public evaluator frontend has no login page and does not use this
+endpoint.
+
+### Public evaluator read endpoints
+
+- `GET /api/evaluator/metrics` — aggregate counts and rescue rate.
+- `GET /api/evaluator/ndr?page=0&size=20` — paginated NDR records. Includes
+  NDR ID, reason, attempt, status, and conversation state. The customer name
+  and phone are fixed masked values; no AWB, city, payment data, or address is
+  returned.
+- `GET /api/evaluator/ndr/{ndrId}/conversation` — conversation state,
+  redacted messages, and AI/action type and status outcomes. Customer names,
+  phone numbers, postal codes, known address parts/city, and AWBs are redacted
+  or omitted. Internal system messages are not returned. This endpoint is
+  read-only.
+
+The evaluator APIs never return the full OPS DTOs. Raw NDR, shipment,
+conversation, and operational-action APIs remain authenticated.
+
+Evaluator NDR entries use the fixed values `Customer (masked)` and
+`**********` for customer name and phone. They do not include AWB, city,
+payment data, or address. Conversation messages pass through PII redaction;
+system messages are omitted. Known customer names, phone numbers, address
+parts, city, PIN, and AWBs in text are replaced with `[PRIVATE DATA]` or a
+generic address-withheld message. Action records expose only action type,
+status, and timestamp.
 
 ## Webhook endpoint
 
@@ -101,7 +125,8 @@ SQL setup required before deploying the backend.
 
 ### `GET /api/ops/dashboard/metrics`
 
-Returns aggregate counts:
+Returns the same aggregate counts as the public evaluator endpoint. This OPS
+route continues to require the OPS JWT.
 
 ```json
 {

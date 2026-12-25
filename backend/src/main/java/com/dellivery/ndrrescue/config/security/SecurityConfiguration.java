@@ -171,6 +171,12 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/auth/login").permitAll()
                         .requestMatchers("/api/customer/chat/**").permitAll()
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/evaluator/metrics",
+                                "/api/evaluator/ndr",
+                                "/api/evaluator/ndr/*/conversation"
+                        ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/serviceability/**").permitAll()
                         .requestMatchers(HttpMethod.PUT, "/api/ops/serviceability/**")
                         .hasRole("OPS")

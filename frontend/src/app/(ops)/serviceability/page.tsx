@@ -1,19 +1,14 @@
 "use client";
 
-import { Check, Search } from "lucide-react";
-import { FormEvent, useMemo, useState } from "react";
-import {
-  checkPincodeServiceability,
-  updatePincodeServiceability,
-} from "@/services/serviceabilityService";
+import { Search } from "lucide-react";
+import { FormEvent, useState } from "react";
+import { checkPincodeServiceability } from "@/services/serviceabilityService";
 import type {
   ServiceabilityRecord,
   ServiceabilityStatus,
 } from "@/types/serviceability";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ops/page-state";
 import { getErrorMessage } from "@/lib/api";
-
-const DEMO_CARRIER = "DEMO_COURIER";
 
 function statusStyle(status: ServiceabilityStatus) {
   switch (status) {
@@ -30,46 +25,23 @@ export default function ServiceabilityPage() {
   const [pincode, setPincode] = useState("");
   const [searchedPincode, setSearchedPincode] = useState("");
   const [records, setRecords] = useState<ServiceabilityRecord[]>([]);
-  const [carrierCode, setCarrierCode] = useState(DEMO_CARRIER);
-  const [status, setStatus] = useState<ServiceabilityStatus>("SERVICEABLE");
-  const [codAvailable, setCodAvailable] = useState(false);
-  const [prepaidAvailable, setPrepaidAvailable] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-
-  const carriers = useMemo(
-    () => [...new Set(records.flatMap((record) => record.carrierCode ?? []))],
-    [records],
-  );
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const normalized = pincode.trim();
     if (!/^[1-9]\d{5}$/.test(normalized)) {
       setError("Enter a valid six-digit Indian PIN code.");
-      setSuccess("");
       return;
     }
 
     setLoading(true);
     setError("");
-    setSuccess("");
     try {
       const result = await checkPincodeServiceability(normalized);
       setRecords(result);
       setSearchedPincode(normalized);
-      const firstRecord = result.find((record) => record.carrierCode);
-      const selected = firstRecord?.carrierCode ?? DEMO_CARRIER;
-      setCarrierCode(selected);
-      setStatus(
-        firstRecord?.status === "NOT_SERVICEABLE"
-          ? "NOT_SERVICEABLE"
-          : "SERVICEABLE",
-      );
-      setCodAvailable(firstRecord?.codAvailable ?? false);
-      setPrepaidAvailable(firstRecord?.prepaidAvailable ?? true);
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError));
       setRecords([]);
@@ -79,58 +51,13 @@ export default function ServiceabilityPage() {
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!searchedPincode || !carrierCode) return;
-
-    setSaving(true);
-    setError("");
-    setSuccess("");
-    try {
-      const updated = await updatePincodeServiceability(
-        searchedPincode,
-        carrierCode,
-        {
-          serviceable: status === "SERVICEABLE",
-          codAvailable: status === "SERVICEABLE" && codAvailable,
-          prepaidAvailable: status === "SERVICEABLE" && prepaidAvailable,
-        },
-      );
-      setRecords((current) => [
-        ...current.filter((record) => record.carrierCode !== updated.carrierCode),
-        updated,
-      ].sort((left, right) =>
-        (left.carrierCode ?? "").localeCompare(right.carrierCode ?? ""),
-      ));
-      setSuccess("Serviceability record saved as OPS_MANAGED.");
-    } catch (requestError: unknown) {
-      setError(getErrorMessage(requestError));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function chooseCarrier(value: string) {
-    setCarrierCode(value);
-    const record = records.find((item) => item.carrierCode === value);
-    if (record) {
-      setStatus(record.status === "NOT_SERVICEABLE" ? "NOT_SERVICEABLE" : "SERVICEABLE");
-      setCodAvailable(record.codAvailable);
-      setPrepaidAvailable(record.prepaidAvailable);
-    } else {
-      setStatus("SERVICEABLE");
-      setCodAvailable(false);
-      setPrepaidAvailable(true);
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div>
-        <p className="eyebrow">OPERATIONS</p>
+        <p className="eyebrow">EVALUATOR</p>
         <h1 className="page-title">PIN Code Serviceability</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Review and maintain carrier-specific delivery and payment availability.
+          Read-only carrier delivery and payment availability lookup.
         </p>
       </div>
 
@@ -159,7 +86,6 @@ export default function ServiceabilityPage() {
       </form>
 
       {error && <ErrorState message={error} />}
-      {success && <div className="notice-success" role="status">{success}</div>}
       {loading && <LoadingState label="Checking serviceability…" />}
 
       {searchedPincode && !loading && (
@@ -204,73 +130,10 @@ export default function ServiceabilityPage() {
             ) : (
               <EmptyState
                 title="No serviceability records"
-                description="Search a PIN code to see carrier records or add an OPS-managed record."
+                description="No public serviceability record is available for this PIN code."
               />
             )}
           </section>
-
-          <form className="panel max-w-2xl space-y-5 p-5" onSubmit={save}>
-            <div>
-              <h2 className="section-title">Update serviceability</h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Saving creates or updates an OPS_MANAGED record for {searchedPincode}.
-              </p>
-            </div>
-            <label>
-              <span className="field-label">Carrier</span>
-              <select
-                className="field mt-1"
-                value={carrierCode}
-                onChange={(event) => chooseCarrier(event.target.value)}
-              >
-                {[...new Set([DEMO_CARRIER, ...carriers])].map((carrier) => (
-                  <option key={carrier} value={carrier}>{carrier}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="field-label">Serviceability status</span>
-              <select
-                className="field mt-1"
-                value={status}
-                onChange={(event) => {
-                  const nextStatus = event.target.value as ServiceabilityStatus;
-                  setStatus(nextStatus);
-                  if (nextStatus !== "SERVICEABLE") {
-                    setCodAvailable(false);
-                    setPrepaidAvailable(false);
-                  }
-                }}
-              >
-                <option value="SERVICEABLE">Serviceable</option>
-                <option value="NOT_SERVICEABLE">Not serviceable</option>
-              </select>
-            </label>
-            <div className="flex flex-wrap gap-5">
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={codAvailable}
-                  disabled={status !== "SERVICEABLE"}
-                  onChange={(event) => setCodAvailable(event.target.checked)}
-                />
-                COD available
-              </label>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={prepaidAvailable}
-                  disabled={status !== "SERVICEABLE"}
-                  onChange={(event) => setPrepaidAvailable(event.target.checked)}
-                />
-                Prepaid available
-              </label>
-            </div>
-            <button className="button button-primary" type="submit" disabled={saving}>
-              <Check className="size-4" />
-              {saving ? "Saving…" : "Save record"}
-            </button>
-          </form>
         </>
       )}
     </div>

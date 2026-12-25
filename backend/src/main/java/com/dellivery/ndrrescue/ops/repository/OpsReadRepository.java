@@ -66,6 +66,22 @@ public interface OpsReadRepository extends Repository<NdrEventEntity, Long> {
 
     @Query(
             value = """
+                    select ndr.tmsNdrId as ndrId,
+                           ndr.reasonCode as reason,
+                           ndr.attemptNo as attemptNo,
+                           ndr.status as status,
+                           conversation.state as conversationState
+                    from NdrEventEntity ndr
+                    left join ConversationEntity conversation
+                           on conversation.ndrEvent.id = ndr.id
+                    order by ndr.id desc
+                    """,
+            countQuery = "select count(ndr) from NdrEventEntity ndr"
+    )
+    Page<EvaluatorNdrProjection> findEvaluatorNdrs(Pageable pageable);
+
+    @Query(
+            value = """
                     select conversation.id as conversationId,
                            shipment.awb as awb,
                            shipment.customerName as customerName,
@@ -166,6 +182,18 @@ public interface OpsReadRepository extends Repository<NdrEventEntity, Long> {
         ConversationState getConversationState();
 
         Long getConversationId();
+    }
+
+    interface EvaluatorNdrProjection {
+        String getNdrId();
+
+        String getReason();
+
+        Integer getAttemptNo();
+
+        String getStatus();
+
+        ConversationState getConversationState();
     }
 
     interface ConversationSummaryProjection {

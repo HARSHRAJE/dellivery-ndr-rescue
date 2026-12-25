@@ -15,9 +15,6 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -25,9 +22,7 @@ import {
 } from "recharts";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ops/page-state";
 import { api, getErrorMessage } from "@/lib/api";
-import type { DashboardMetrics, NdrItem } from "@/types/ops";
-
-const colors = ["#2563eb", "#0ea5e9", "#8b5cf6", "#f59e0b", "#10b981", "#f43f5e"];
+import type { DashboardMetrics } from "@/types/ops";
 
 function MetricCard({
   label,
@@ -60,22 +55,15 @@ function MetricCard({
 
 export default function DashboardPage() {
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
-  const [ndrItems, setNdrItems] = useState<NdrItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      api.get<DashboardMetrics>("/api/ops/dashboard/metrics"),
-      api.get<{ content: NdrItem[] }>("/api/ops/ndr", {
-        params: { page: 0, size: 100 },
-      }),
-    ])
-      .then(([metricsResponse, ndrResponse]) => {
+    api.get<DashboardMetrics>("/api/evaluator/metrics")
+      .then((metricsResponse) => {
         if (!active) return;
         setMetrics(metricsResponse.data);
-        setNdrItems(ndrResponse.data.content);
         setError("");
       })
       .catch((requestError: unknown) => {
@@ -92,45 +80,32 @@ export default function DashboardPage() {
   function refresh() {
     setLoading(true);
     setError("");
-    Promise.all([
-      api.get<DashboardMetrics>("/api/ops/dashboard/metrics"),
-      api.get<{ content: NdrItem[] }>("/api/ops/ndr", {
-        params: { page: 0, size: 100 },
-      }),
-    ])
-      .then(([metricsResponse, ndrResponse]) => {
-        setMetrics(metricsResponse.data);
-        setNdrItems(ndrResponse.data.content);
-      })
+    api.get<DashboardMetrics>("/api/evaluator/metrics")
+      .then((metricsResponse) => setMetrics(metricsResponse.data))
       .catch((requestError: unknown) => setError(getErrorMessage(requestError)))
       .finally(() => setLoading(false));
   }
-
-  const reasonData = Object.entries(
-    ndrItems.reduce<Record<string, number>>((counts, item) => {
-      const reason = item.reason || "Unspecified";
-      counts[reason] = (counts[reason] ?? 0) + 1;
-      return counts;
-    }, {}),
-  )
-    .map(([name, value]) => ({ name, value }))
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 6);
 
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">OVERVIEW</p>
-          <h1 className="page-title">Operations dashboard</h1>
+          <h1 className="page-title">Evaluator dashboard</h1>
           <p className="mt-1 text-sm text-slate-500">
-            A live view of delivery exceptions and rescue outcomes.
+            Public read-only summary of delivery exceptions and rescue outcomes.
           </p>
         </div>
         <button className="button button-secondary" onClick={refresh} disabled={loading}>
           <Activity className="size-4" />
           Refresh
         </button>
+      </div>
+
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+        Evaluators can review NDR IDs, reasons, masked names and phone numbers,
+        and redacted conversations. Addresses and shipment tracking numbers are
+        hidden; operational actions remain protected.
       </div>
 
       {error && <ErrorState message={error} onRetry={refresh} />}
@@ -226,55 +201,13 @@ export default function DashboardPage() {
                 />
               </div>
             </article>
-            <article className="panel p-5 sm:p-6">
-              <div className="mb-2">
-                <h2 className="section-title">NDR reason distribution</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  Based on the latest page of up to 100 NDRs.
-                </p>
-              </div>
-              {reasonData.length ? (
-                <div className="flex flex-col items-center sm:flex-row">
-                  <div className="h-[230px] w-full sm:w-1/2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={reasonData}
-                          dataKey="value"
-                          nameKey="name"
-                          innerRadius={55}
-                          outerRadius={88}
-                          paddingAngle={3}
-                        >
-                          {reasonData.map((item, index) => (
-                            <Cell key={item.name} fill={colors[index % colors.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                  <div className="w-full space-y-3 sm:w-1/2">
-                    {reasonData.map((item, index) => (
-                      <div key={item.name} className="flex items-center gap-2 text-xs">
-                        <span
-                          className="size-2 rounded-full"
-                          style={{ backgroundColor: colors[index % colors.length] }}
-                        />
-                        <span className="min-w-0 flex-1 truncate text-slate-600">
-                          {item.name}
-                        </span>
-                        <span className="font-semibold text-slate-800">{item.value}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <EmptyState
-                  title="No NDR data available"
-                  description="Reason breakdowns will appear when NDR events are available."
-                />
-              )}
+            <article className="panel flex min-h-[260px] flex-col justify-center p-6">
+              <h2 className="section-title">Privacy-filtered evaluator records</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                Contact and address details are masked or removed. Full customer
+                records and operational actions remain restricted to authorized
+                OPS APIs.
+              </p>
             </article>
           </section>
         </>

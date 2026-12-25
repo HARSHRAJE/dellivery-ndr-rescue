@@ -12,14 +12,28 @@ OPS management.
 See [CI/CD with GitHub Actions](docs/ci-cd.md) for the automated test and
 deployment workflow.
 
+## Feature status
+
+- **Available:** public aggregate evaluator dashboard; public PIN
+  serviceability lookup; webhook and scheduled NDR ingestion; token-protected
+  customer chat in English, Hindi, and Tamil; authenticated OPS APIs and
+  guarded TMS actions.
+- **Demo/limited:** notifications use a demo outbox and do not send SMS or
+  WhatsApp. PIN coverage may be demo or OPS-managed data and is not guaranteed
+  to represent a courier's live network.
+- **Evaluator UI:** intentionally read-only. Evaluators can see NDR IDs,
+  reasons, masked names/phone numbers, redacted conversations, AI action
+  outcomes, and metrics. Full customer/shipment details and operations remain
+  protected through OPS APIs.
+
 ## Screenshots
 
 These screenshots show the UI with synthetic demo data; they are illustrative
 and do not show live customer or shipment records.
 
-### OPS dashboard
+### Public evaluator dashboard
 
-![OPS dashboard with sample metrics](docs/screenshots/ops-dashboard.png)
+![Evaluator dashboard with sample metrics](docs/screenshots/ops-dashboard.png)
 
 ### Customer chat
 
@@ -85,15 +99,15 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). Next.js proxies `/api/**`
 to `http://localhost:8080` by default; set `NEXT_PUBLIC_API_BASE_URL` in
-`frontend/.env.local` to use another backend origin. Sign in with the
-`OPS_USERNAME` and `OPS_PASSWORD` configured in `.env`.
+`frontend/.env.local` to use another backend origin. The app opens to the
+public, read-only evaluator dashboard without a login prompt.
 
 Database migrations are reviewed SQL files under `database/migrations` and
 are not automatically applied. The development Hibernate setting may update
 the local schema at startup; review the migration and schema-management notes
 before deploying to production.
 
-## Ops dashboard authentication
+## Evaluator dashboard and OPS API access
 
 Configure a unique ops username and strong password (`OPS_USERNAME` and
 `OPS_PASSWORD`) and a randomly generated, Base64-encoded signing secret of at
@@ -103,6 +117,22 @@ expire after 15 minutes by default; `JWT_EXPIRATION_SECONDS` can be set between
 are missing or invalid. Ops credentials are held in memory and are not stored
 in the database. This initial setup uses one shared ops login; use individual
 accounts before expanding to a larger team.
+
+The frontend opens directly to a public, read-only evaluator view. It reads
+aggregate metrics from `GET /api/evaluator/metrics` and PIN serviceability
+from the public `/api/serviceability/**` routes. Its evaluator records expose
+NDR IDs and reasons, mask names and phone numbers, omit addresses and shipment
+tracking numbers, and redact conversation text. Operational actions remain
+protected and are not available in the evaluator UI.
+
+| Information | Evaluator | Authorized OPS APIs |
+| --- | --- | --- |
+| NDR ID and reason | Visible | Full |
+| Customer name and phone | Fixed masked values | Full |
+| Address and AWB | Hidden | Full |
+| Conversation | PII-redacted; internal system notes omitted | Full |
+| AI/action outcomes | Action types and statuses | Full |
+| Metrics | Visible | Full |
 
 Spring Boot does not load `.env` automatically. Load its values into PowerShell
 before starting the backend:
@@ -127,7 +157,10 @@ cd backend
 .\gradlew.bat test
 ```
 
-The dashboard first obtains a JWT:
+The frontend login page is removed. Authorized OPS clients can still obtain a
+JWT through the backend using the local-only credentials in `.env`. The
+example username is `ops`; set a unique password locally. No shared or
+committed test password is provided.
 
 ```http
 POST /api/auth/login
@@ -136,15 +169,30 @@ Content-Type: application/json
 {"username":"ops","password":"<OPS_PASSWORD>"}
 ```
 
-Use the returned `accessToken` as `Authorization: Bearer <accessToken>` for:
+Use the returned `accessToken` as `Authorization: Bearer <accessToken>` for
+protected OPS APIs, including:
 
 - `GET /api/ndr?status=OPEN&page=0&size=20` — paginated NDR list (maximum size: 100)
 - `GET /api/ndr/{ndrId}` — NDR details
 - `GET /api/shipments/{awb}` — shipment details
 
-The retrieval endpoints include customer information and require a valid
-signed JWT. The legacy static read token is no longer accepted. Ingestion
+These retrieval endpoints include customer information and require a valid
+signed JWT. Operational actions and all other customer-level read APIs remain
+protected. The legacy static read token is no longer accepted. Ingestion
 remains protected separately by `INGESTION_API_TOKEN`.
+
+## AI usage log
+
+- Customer replies are processed by the configured Groq model. The initial
+  conversation message and live-tracking response use deterministic templates.
+- The model receives bounded, redacted conversation context and the latest
+  customer message; customer names, phone numbers, and full addresses are
+  excluded. Webhook ingestion does not call the model.
+- The backend validates model output, requires explicit customer confirmation
+  before shipment actions, and persists idempotency state before TMS writes.
+  Model output alone never authorizes a shipment update.
+- Configure `GROQ_API_KEY`, `GROQ_MODEL`, and `GROQ_REQUEST_TIMEOUT_MS` in the
+  ignored local `.env`; the API key must never be committed or shared.
 
 The backend polls the TMS for open NDRs after startup and every five minutes,
 then upserts them into PostgreSQL for the OPS dashboard. The poll follows the
@@ -174,11 +222,12 @@ The customer uses `GET /api/customer/chat/{token}`,
 `POST /api/customer/chat/{token}/messages` without an OPS JWT; the unguessable
 token is the credential. Expired and revoked links are rejected. The customer
 response excludes system messages, phone numbers, addresses, and internal
-conversation metadata. OPS can retrieve and copy/open the demo link from the
-NDR detail drawer or conversation workspace. The demo notification channel
-does not send SMS or WhatsApp messages. Customer chat supports English, Hindi,
-and Tamil; native Hindi/Tamil script takes precedence over the language
-selector, and the selected preference is saved with the conversation.
+conversation metadata. Authorized OPS clients can retrieve the demo link
+through `GET /api/ops/customer-chat-links/conversations/{conversationId}`.
+The demo notification channel does not send SMS or WhatsApp messages. Customer
+chat supports English, Hindi, and Tamil; native Hindi/Tamil script takes
+precedence over the language selector, and the selected preference is saved
+with the conversation.
 
 ## Conversations
 

@@ -15,5 +15,9 @@ public interface ActionExecutionRepository
             Long conversationId
     );
 
+    List<ActionExecutionEntity> findByConversation_IdOrderByCreatedAtAscIdAsc(
+            Long conversationId
+    );
+
     List<ActionExecutionEntity> findByStatusOrderByCreatedAtAsc(ActionStatus status);
 }
