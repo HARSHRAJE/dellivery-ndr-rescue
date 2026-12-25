@@ -8,17 +8,21 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class IngestionWebConfig implements WebMvcConfigurer {
 
     private final IngestionAuthorizationInterceptor authorizationInterceptor;
+    private final NdrWebhookSecretInterceptor webhookSecretInterceptor;
 
-    public IngestionWebConfig(IngestionAuthorizationInterceptor authorizationInterceptor) {
+    public IngestionWebConfig(
+            IngestionAuthorizationInterceptor authorizationInterceptor,
+            NdrWebhookSecretInterceptor webhookSecretInterceptor
+    ) {
         this.authorizationInterceptor = authorizationInterceptor;
+        this.webhookSecretInterceptor = webhookSecretInterceptor;
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authorizationInterceptor)
-                .addPathPatterns(
-                        "/api/ingestion/ndr",
-                        "/api/webhooks/ndr"
-                );
+                .addPathPatterns("/api/ingestion/ndr");
+        registry.addInterceptor(webhookSecretInterceptor)
+                .addPathPatterns("/api/webhooks/ndr/**");
     }
 }

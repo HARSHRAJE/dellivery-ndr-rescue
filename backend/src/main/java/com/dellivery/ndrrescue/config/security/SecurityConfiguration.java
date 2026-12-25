@@ -122,7 +122,7 @@ public class SecurityConfiguration {
     @Bean
     BearerTokenResolver bearerTokenResolver() {
         DefaultBearerTokenResolver defaultResolver = new DefaultBearerTokenResolver();
-        return request -> isIngestionRequest(request)
+        return request -> isIngestionOrWebhookRequest(request)
                 ? null
                 : defaultResolver.resolve(request);
     }
@@ -190,13 +190,13 @@ public class SecurityConfiguration {
                 .build();
     }
 
-    private boolean isIngestionRequest(HttpServletRequest request) {
+    private boolean isIngestionOrWebhookRequest(HttpServletRequest request) {
         String path = request.getRequestURI();
         String contextPath = request.getContextPath();
         if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
             path = path.substring(contextPath.length());
         }
         return "/api/ingestion/ndr".equals(path)
-                || "/api/webhooks/ndr".equals(path);
+                || path.startsWith("/api/webhooks/ndr/");
     }
 }

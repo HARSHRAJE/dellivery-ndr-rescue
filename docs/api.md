@@ -32,12 +32,14 @@ return `401`.
 
 ## Webhook endpoint
 
-### `POST /api/webhooks/ndr`
+### `POST /api/webhooks/ndr/{secret}`
 
 Receives one TMS NDR record using the same JSON shape as the existing TMS
-ingestion DTO. Authenticate with
-`Authorization: Bearer <INGESTION_API_TOKEN>`; the endpoint returns `401` if
-the token is absent or invalid and `503` if no ingestion token is configured.
+ingestion DTO. The `{secret}` path segment must match the value of
+`NDR_WEBHOOK_SECRET`, injected into Cloud Run from Secret Manager. The TMS
+registration API itself still uses `TMS_API_KEY`; the callback does not need an
+Authorization header. A wrong or missing secret returns `404`; an unset
+`NDR_WEBHOOK_SECRET` returns `503`.
 
 ```json
 {
@@ -64,12 +66,19 @@ bounded background executor after persistence; no Groq request is made while
 handling the webhook. AI rescue replies are generated when the customer
 responds in chat.
 
-The receiver currently accepts the direct NDR-record shape used by this
-repository's TMS ingestion client and authenticates with the configured shared
-bearer token. Confirm that the real TMS sends this shape and supports this
-authentication header before registering the endpoint; adapt the request DTO
-or authentication if its webhook documentation specifies an event envelope or
-signature scheme.
+The receiver accepts the direct NDR-record shape used by this repository's TMS
+ingestion client. Register the complete URL, including the secret path segment,
+with the TMS. Treat this URL as a credential: Cloud Run request logs may
+include its path, so restrict log access and rotate the secret if it is exposed.
+Use a URL-safe random secret of at least 32 characters.
+To rotate, update the Cloud Run secret and update the registered webhook URL.
+The deployment workflow maps the Secret Manager resource named
+`NDR_WEBHOOK_SECRET` (latest version) to the application environment variable.
+Grant the Cloud Run runtime service account `Secret Manager Secret Accessor`
+on that secret.
+
+`INGESTION_API_TOKEN` remains required for `POST /api/ingestion/ndr`, the
+backend's separate polling-ingestion endpoint. It is not used by this webhook.
 
 ## OPS endpoints
 

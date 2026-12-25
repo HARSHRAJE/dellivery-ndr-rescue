@@ -142,6 +142,7 @@ jobs:
             --image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${ARTIFACT_REPOSITORY}/backend:${GITHUB_SHA}" \
             --service-account="ndr-rescue-runtime@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
             --max=5 \
+            --update-secrets="NDR_WEBHOOK_SECRET=NDR_WEBHOOK_SECRET:latest" \
             --update-env-vars="INGESTION_POLLING_ENABLED=false,CUSTOMER_CHAT_FRONTEND_BASE_URL=$FRONTEND_URL,CORS_ALLOWED_ORIGINS=$FRONTEND_URL" \
             --quiet
       - name: Build and push frontend image

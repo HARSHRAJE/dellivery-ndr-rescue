@@ -46,6 +46,10 @@ ingestion:
   initial-delay-ms: ${INGESTION_INITIAL_DELAY_MS:10000}
   poll-interval-ms: ${INGESTION_POLL_INTERVAL_MS:300000}
 
+webhook:
+  ndr:
+    path-secret: ${NDR_WEBHOOK_SECRET:}
+
 customer-chat:
   frontend-base-url: ${CUSTOMER_CHAT_FRONTEND_BASE_URL:http://localhost:3000}
   notification-encryption-key-base64: ${CUSTOMER_CHAT_NOTIFICATION_KEY_BASE64:}

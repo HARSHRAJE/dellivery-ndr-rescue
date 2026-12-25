@@ -19,7 +19,7 @@ public class WebhookController {
         this.ndrWebhookService = ndrWebhookService;
     }
 
-    @PostMapping("/ndr")
+    @PostMapping("/ndr/{secret}")
     public ResponseEntity<Void> receiveNdr(@Valid @RequestBody TmsNdrDto request) {
         ndrWebhookService.process(request);
         return ResponseEntity.accepted().build();

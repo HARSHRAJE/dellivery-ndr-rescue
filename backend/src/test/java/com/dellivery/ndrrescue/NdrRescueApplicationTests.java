@@ -72,6 +72,7 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(properties = {
 		"ai.provider=mock",
 		"ingestion.api-token=ingestion-test-token",
+		"webhook.ndr.path-secret=callback-test-secret-0123456789-abcdef",
 		"security.ops.username=ops-test",
 		"security.ops.password=strong-test-password",
 		"security.jwt.secret-base64=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
@@ -204,7 +205,7 @@ class NdrRescueApplicationTests {
 
 		MockHttpServletRequest webhookRequest = new MockHttpServletRequest(
 				"POST",
-				"/api/webhooks/ndr"
+				"/api/webhooks/ndr/callback-test-secret-0123456789-abcdef"
 		);
 		assertNull(bearerTokenResolver.resolve(webhookRequest));
 	}
@@ -233,20 +234,24 @@ class NdrRescueApplicationTests {
 				}
 				""".formatted(ndrId, awb);
 
-		mockMvc.perform(post("/api/webhooks/ndr")
+		mockMvc.perform(post("/api/webhooks/ndr/{secret}", "wrong-secret")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(requestBody))
-				.andExpect(status().isUnauthorized());
+				.andExpect(status().isNotFound());
 
-		mockMvc.perform(post("/api/webhooks/ndr")
-						.header("Authorization", "Bearer ingestion-test-token")
+		mockMvc.perform(post(
+						"/api/webhooks/ndr/{secret}",
+						"callback-test-secret-0123456789-abcdef"
+				)
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(requestBody))
 				.andExpect(status().isAccepted());
 		var persisted = ndrEventRepository.findByTmsNdrId(ndrId).orElseThrow();
 
-		mockMvc.perform(post("/api/webhooks/ndr")
-						.header("Authorization", "Bearer ingestion-test-token")
+		mockMvc.perform(post(
+						"/api/webhooks/ndr/{secret}",
+						"callback-test-secret-0123456789-abcdef"
+				)
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(requestBody))
 				.andExpect(status().isAccepted());
@@ -267,8 +272,10 @@ class NdrRescueApplicationTests {
 				.findByConversation_Id(provisioned.getId())
 				.isPresent());
 
-		mockMvc.perform(post("/api/webhooks/ndr")
-						.header("Authorization", "Bearer ingestion-test-token")
+		mockMvc.perform(post(
+						"/api/webhooks/ndr/{secret}",
+						"callback-test-secret-0123456789-abcdef"
+				)
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("{\"ndr_id\":\" \",\"awb\":\"awb-invalid\"}"))
 				.andExpect(status().isBadRequest());
