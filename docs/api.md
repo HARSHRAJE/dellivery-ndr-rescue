@@ -34,6 +34,21 @@ return `401`.
 
 All `/api/ops/**` routes require the OPS JWT.
 
+### PIN code serviceability
+
+- `GET /api/serviceability/{pincode}` — list serviceability records for a
+  six-digit PIN code. Returns an `UNKNOWN`/`NO_DATA` record when none exist.
+- `GET /api/serviceability/{pincode}/{carrierCode}` — check one carrier.
+- `PUT /api/ops/serviceability/{pincode}/{carrierCode}` — create or update an
+  OPS-managed record with `{"serviceable":true,"codAvailable":true,
+  "prepaidAvailable":true}`. Requires the OPS JWT. Payment modes must both be
+  false when `serviceable` is false.
+
+The GET routes are public for use by customer chat. Demo seed and OPS-managed
+records are not verified courier coverage. See the
+[serviceability setup and behavior](serviceability.md), including the manual
+SQL setup required before deploying the backend.
+
 ### `GET /api/ops/dashboard/metrics`
 
 Returns aggregate counts:

@@ -18,6 +18,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -170,6 +171,9 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/auth/login").permitAll()
                         .requestMatchers("/api/customer/chat/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/serviceability/**").permitAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/ops/serviceability/**")
+                        .hasRole("OPS")
                         .requestMatchers("/api/ndr", "/api/ndr/**", "/api/shipments/**")
                         .hasAnyAuthority("SCOPE_ndr.read", "ROLE_OPS")
                         .requestMatchers("/api/conversations", "/api/conversations/**")

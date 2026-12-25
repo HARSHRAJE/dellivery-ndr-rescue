@@ -16,6 +16,10 @@ import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.conversation.service.ConfirmationService;
 import com.dellivery.ndrrescue.conversation.service.ConversationNotFoundException;
+import com.dellivery.ndrrescue.serviceability.dto.ServiceabilityResponse;
+import com.dellivery.ndrrescue.serviceability.enums.ServiceabilityStatus;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityMessages;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityService;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -48,6 +52,12 @@ public class AiConversationService {
                     + "पहुंचा|पहुंची|எங்கே|நிலை|டிராக்|"
                     + "எப்போது\\s+(?:வரும்|வந்தது)|வந்ததா))"
     );
+    private static final Pattern REATTEMPT_REQUEST = Pattern.compile(
+            "(?iu)(?:\\b(?:redelivery|redeliver|re-deliver|reattempt|re-attempt|"
+                    + "reschedule|another\\s+(?:delivery|attempt)|deliver\\s+again|"
+                    + "try\\s+again|tomorrow|day\\s+after\\s+tomorrow)\\b|"
+                    + "दोबारा|फिर\\s+से|कल|மீண்டும்|நாளை)"
+    );
     private static final Logger logger = LoggerFactory.getLogger(AiConversationService.class);
 
     private final ConversationRepository conversationRepository;
@@ -57,6 +67,7 @@ public class AiConversationService {
     private final ConversationPiiRedactor piiRedactor;
     private final ConfirmationService confirmationService;
     private final ReattemptScheduleParser reattemptScheduleParser;
+    private final ServiceabilityService serviceabilityService;
 
     public AiConversationService(
             ConversationRepository conversationRepository,
@@ -65,7 +76,8 @@ public class AiConversationService {
             ConversationDecisionValidator decisionValidator,
             ConversationPiiRedactor piiRedactor,
             ConfirmationService confirmationService,
-            ReattemptScheduleParser reattemptScheduleParser
+            ReattemptScheduleParser reattemptScheduleParser,
+            ServiceabilityService serviceabilityService
     ) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -74,6 +86,7 @@ public class AiConversationService {
         this.piiRedactor = piiRedactor;
         this.confirmationService = confirmationService;
         this.reattemptScheduleParser = reattemptScheduleParser;
+        this.serviceabilityService = serviceabilityService;
     }
 
     @Transactional
@@ -105,6 +118,7 @@ public class AiConversationService {
                         ))
                         .toList()
         );
+        ServiceabilityResponse serviceability = context.serviceability();
 
         String safeCustomerMessage = piiRedactor.redact(
                 text,
@@ -115,10 +129,24 @@ public class AiConversationService {
                 confirmationService.interpretControlMessage(conversation, text);
         ConversationDecision decision;
         boolean usedFallback = false;
-        if (controlDecision.isPresent()) {
+        if (controlDecision.isPresent()
+                && isUnsafeReattempt(controlDecision.get(), serviceability)) {
+            decision = serviceabilityHandoffDecision(
+                    conversation,
+                    serviceability,
+                    controlDecision.get().language()
+            );
+        } else if (controlDecision.isPresent()) {
             decision = controlDecision.get();
         } else if (isLiveStatusQuestion(text)) {
             decision = liveStatusDecision(context.preferredLanguage());
+        } else if (serviceability.status() != ServiceabilityStatus.SERVICEABLE
+                && isReattemptRequest(text)) {
+            decision = serviceabilityHandoffDecision(
+                    conversation,
+                    serviceability,
+                    context.preferredLanguage()
+            );
         } else {
             try {
                 decision = llmClient.generateDecision(context, safeCustomerMessage);
@@ -145,6 +173,15 @@ public class AiConversationService {
             decision = fallbackDecision(context.preferredLanguage());
             usedFallback = true;
         }
+        if (controlDecision.isEmpty()
+                && !usedFallback
+                && isUnsafeReattempt(decision, serviceability)) {
+            decision = serviceabilityHandoffDecision(
+                    conversation,
+                    serviceability,
+                    decision.language()
+            );
+        }
         Optional<ReattemptRequest> reattemptRequest = Optional.empty();
         if (controlDecision.isEmpty()
                 && !usedFallback
@@ -164,6 +201,19 @@ public class AiConversationService {
                 confirmationService.clearPendingAction(conversation);
                 conversation.setState(ConversationState.AWAITING_CUSTOMER);
             }
+        }
+        if (decision.proposedAction() == ProposedAction.REATTEMPT
+                && serviceability.status() == ServiceabilityStatus.SERVICEABLE
+                && !decision.reply().toLowerCase(java.util.Locale.ROOT).contains("demo")
+                && !decision.reply().toLowerCase(java.util.Locale.ROOT)
+                        .contains("verified courier coverage")) {
+            decision = withReply(
+                    decision,
+                    ServiceabilityMessages.serviceableQualifier(
+                            serviceability,
+                            decision.language()
+                    ) + " " + decision.reply()
+            );
         }
 
         MessageEntity aiMessage = new MessageEntity();
@@ -213,7 +263,40 @@ public class AiConversationService {
                 conversation.getState().name(),
                 conversation.getPendingAction(),
                 pendingActionDetails,
-                previousMessages
+                previousMessages,
+                serviceabilityService.checkForDelivery(
+                        shipment.getPincode(),
+                        ServiceabilityService.DEMO_CARRIER
+                )
+        );
+    }
+
+    private boolean isUnsafeReattempt(
+            ConversationDecision decision,
+            ServiceabilityResponse serviceability
+    ) {
+        return serviceability.status() != ServiceabilityStatus.SERVICEABLE
+                && (decision.proposedAction() == ProposedAction.REATTEMPT
+                || decision.intent() == CustomerIntent.REQUEST_NEW_SLOT);
+    }
+
+    private ConversationDecision serviceabilityHandoffDecision(
+            ConversationEntity conversation,
+            ServiceabilityResponse serviceability,
+            String language
+    ) {
+        confirmationService.clearPendingAction(conversation);
+        conversation.setStateBeforeHumanHandoff(ConversationState.AWAITING_CUSTOMER);
+        conversation.setHumanTakeover(true);
+        conversation.setState(ConversationState.HUMAN_HANDOFF);
+        return new ConversationDecision(
+                ServiceabilityMessages.customerReply(serviceability, language),
+                CustomerIntent.OTHER,
+                ProposedAction.NONE,
+                false,
+                false,
+                normalizeLanguage(language),
+                1.0
         );
     }
 
@@ -453,6 +536,10 @@ public class AiConversationService {
 
     private boolean isLiveStatusQuestion(String message) {
         return message != null && LIVE_STATUS_QUESTION.matcher(message).find();
+    }
+
+    private boolean isReattemptRequest(String message) {
+        return message != null && REATTEMPT_REQUEST.matcher(message).find();
     }
 
     private void ensureAcceptingMessages(ConversationEntity conversation) {

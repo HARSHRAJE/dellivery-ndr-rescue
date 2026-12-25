@@ -21,6 +21,10 @@ import com.dellivery.ndrrescue.conversation.enums.MessageSender;
 import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.conversation.service.ConfirmationService;
+import com.dellivery.ndrrescue.serviceability.dto.ServiceabilityResponse;
+import com.dellivery.ndrrescue.serviceability.enums.ServiceabilityStatus;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityMessages;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityService;
 import com.dellivery.ndrrescue.tms.client.TmsRequestTimeoutException;
 import java.util.Comparator;
 import java.util.UUID;
@@ -51,6 +55,7 @@ public class ActionExecutionService {
     private final ObjectMapper objectMapper;
     private final ConversationPiiRedactor piiRedactor;
     private final ConfirmationService confirmationService;
+    private final ServiceabilityService serviceabilityService;
     private final TransactionTemplate transactionTemplate;
 
     public ActionExecutionService(
@@ -65,6 +70,7 @@ public class ActionExecutionService {
             ObjectMapper objectMapper,
             ConversationPiiRedactor piiRedactor,
             ConfirmationService confirmationService,
+            ServiceabilityService serviceabilityService,
             PlatformTransactionManager transactionManager
     ) {
         this.actionExecutionRepository = actionExecutionRepository;
@@ -78,6 +84,7 @@ public class ActionExecutionService {
         this.objectMapper = objectMapper;
         this.piiRedactor = piiRedactor;
         this.confirmationService = confirmationService;
+        this.serviceabilityService = serviceabilityService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setPropagationBehavior(
                 TransactionDefinition.PROPAGATION_REQUIRES_NEW
@@ -92,6 +99,10 @@ public class ActionExecutionService {
                 prepareExecution(conversationId, requestedAction)
         );
         if (prepared == null || !prepared.shouldExecute()) {
+            return;
+        }
+        if (prepared.actionType() == ActionType.REATTEMPT
+                && !confirmServiceabilityBeforeTmsWrite(prepared)) {
             return;
         }
 
@@ -329,6 +340,45 @@ public class ActionExecutionService {
                 idempotencyKey,
                 true
         );
+    }
+
+    private boolean confirmServiceabilityBeforeTmsWrite(PreparedExecution prepared) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(transactionStatus -> {
+            ActionExecutionEntity execution = actionExecutionRepository
+                    .findById(prepared.executionId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Action execution record disappeared"
+                    ));
+            ConversationEntity conversation = conversationRepository
+                    .findByIdForUpdate(execution.getConversation().getId())
+                    .orElseThrow(() -> new com.dellivery.ndrrescue.conversation.service.ConversationNotFoundException(
+                            "Conversation not found"
+                    ));
+            ServiceabilityResponse serviceability = serviceabilityService.checkForDelivery(
+                    conversation.getNdrEvent().getShipment().getPincode(),
+                    ServiceabilityService.DEMO_CARRIER
+            );
+            if (serviceability.status() == ServiceabilityStatus.SERVICEABLE) {
+                return true;
+            }
+
+            execution.setStatus(ActionStatus.FAILED);
+            execution.setErrorMessage(
+                    "Redelivery blocked because serviceability is not confirmed"
+            );
+            conversation.setStateBeforeHumanHandoff(ConversationState.AWAITING_CUSTOMER);
+            conversation.setHumanTakeover(true);
+            conversation.setState(ConversationState.HUMAN_HANDOFF);
+            confirmationService.clearPendingAction(conversation);
+            saveAiMessage(
+                    conversation,
+                    ServiceabilityMessages.customerReply(
+                            serviceability,
+                            conversation.getLanguage()
+                    )
+            );
+            return false;
+        }));
     }
 
     private PreparedExecution rejectBeforeExecution(

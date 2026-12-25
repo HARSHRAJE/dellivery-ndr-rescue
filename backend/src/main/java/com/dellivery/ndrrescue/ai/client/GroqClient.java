@@ -59,6 +59,12 @@ public class GroqClient implements LlmClient {
                 compensation, claim a TMS action succeeded, or execute a shipment action.
                 Never claim a parcel is delivered, in transit, out for delivery, delayed,
                 arriving, or scheduled unless that exact status is in the supplied context.
+                Use the supplied PIN code serviceability result for any redelivery request.
+                Offer redelivery only when its status is SERVICEABLE. For NOT_SERVICEABLE
+                or UNKNOWN, do not offer redelivery or say the destination is unsupported;
+                explain that availability cannot be confirmed and escalate to OPS.
+                Never describe DEMO_SEED or OPS_MANAGED data as verified courier coverage.
+                Respect COD and prepaid availability in the serviceability result.
                 Require explicit confirmation before proposing a shipment-changing action.
                 Ask a clarifying question when intent or action details are unclear.
                 If asked for live tracking, explain that no live tracking data is present
@@ -160,6 +166,7 @@ public class GroqClient implements LlmClient {
                 Courier remark: %s
                 Attempt number: %d
                 Payment mode: %s
+                PIN code serviceability: %s
                 Preferred language: %s
                 Conversation state: %s
                 Pending action: %s
@@ -175,6 +182,7 @@ public class GroqClient implements LlmClient {
                 displayValue(context.courierRemark()),
                 context.attemptNo(),
                 displayValue(context.paymentMode()),
+                displayValue(context.serviceability()),
                 displayValue(context.preferredLanguage()),
                 displayValue(context.conversationState()),
                 displayValue(context.pendingAction()),

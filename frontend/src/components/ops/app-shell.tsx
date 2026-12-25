@@ -8,6 +8,7 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
+  MapPin,
   PackageSearch,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ const navigation = [
   { href: "/ndr", label: "NDR shipments", icon: PackageSearch },
   { href: "/conversations", label: "Conversations", icon: MessageSquareText },
   { href: "/actions", label: "Unknown actions", icon: AlertTriangle },
+  { href: "/serviceability", label: "PIN serviceability", icon: MapPin },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {

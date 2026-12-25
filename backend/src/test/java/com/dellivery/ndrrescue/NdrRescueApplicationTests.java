@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -27,6 +28,7 @@ import com.dellivery.ndrrescue.action.dto.RtoRequest;
 import com.dellivery.ndrrescue.action.enums.ActionType;
 import com.dellivery.ndrrescue.action.enums.ActionStatus;
 import com.dellivery.ndrrescue.action.repository.ActionExecutionRepository;
+import com.dellivery.ndrrescue.action.service.ActionExecutionService;
 import com.dellivery.ndrrescue.ai.enums.ProposedAction;
 import com.dellivery.ndrrescue.conversation.entity.ConversationEntity;
 import com.dellivery.ndrrescue.conversation.entity.MessageEntity;
@@ -34,8 +36,13 @@ import com.dellivery.ndrrescue.conversation.enums.ConversationState;
 import com.dellivery.ndrrescue.conversation.enums.MessageSender;
 import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
+import com.dellivery.ndrrescue.conversation.service.ConversationMessageService;
+import com.dellivery.ndrrescue.conversation.service.ConversationService;
 import com.dellivery.ndrrescue.ndr.entity.NdrEventEntity;
 import com.dellivery.ndrrescue.ndr.repository.NdrEventRepository;
+import com.dellivery.ndrrescue.serviceability.dto.UpdateServiceabilityRequest;
+import com.dellivery.ndrrescue.serviceability.entity.PincodeServiceability;
+import com.dellivery.ndrrescue.serviceability.repository.PincodeServiceabilityRepository;
 import com.dellivery.ndrrescue.shipment.entity.ShipmentEntity;
 import com.dellivery.ndrrescue.shipment.repository.ShipmentRepository;
 import com.dellivery.ndrrescue.tms.client.TmsClient;
@@ -94,6 +101,18 @@ class NdrRescueApplicationTests {
 
 	@Autowired
 	private ActionExecutionRepository actionExecutionRepository;
+
+	@Autowired
+	private PincodeServiceabilityRepository pincodeServiceabilityRepository;
+
+	@Autowired
+	private ConversationService conversationService;
+
+	@Autowired
+	private ConversationMessageService conversationMessageService;
+
+	@Autowired
+	private ActionExecutionService actionExecutionService;
 
 	@MockitoBean
 	private TmsClient tmsClient;
@@ -231,12 +250,59 @@ class NdrRescueApplicationTests {
 	}
 
 	@Test
+	void serviceabilityLookupIsPublicAndOpsUpdatesAreProtected() throws Exception {
+		String pincode = nextPincode();
+
+		mockMvc.perform(get("/api/serviceability/{pincode}", pincode))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].status").value("UNKNOWN"))
+				.andExpect(jsonPath("$[0].carrierCode")
+						.value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$[0].source").value("NO_DATA"));
+		mockMvc.perform(get("/api/serviceability/123"))
+				.andExpect(status().isBadRequest());
+		mockMvc.perform(put(
+						"/api/ops/serviceability/{pincode}/{carrierCode}",
+						pincode,
+						"DEMO_COURIER"
+				).contentType(MediaType.APPLICATION_JSON)
+						.content("{\"serviceable\":true,\"codAvailable\":true,"
+								+ "\"prepaidAvailable\":true}"))
+				.andExpect(status().isUnauthorized());
+
+		String token = jwtTokenService.issueToken("ops-test").accessToken();
+		mockMvc.perform(put(
+						"/api/ops/serviceability/{pincode}/{carrierCode}",
+						pincode,
+						"DEMO_COURIER"
+				).contentType(MediaType.APPLICATION_JSON)
+						.header("Authorization", "Bearer " + token)
+						.content("{\"serviceable\":true,\"codAvailable\":true,"
+								+ "\"prepaidAvailable\":true}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("SERVICEABLE"))
+				.andExpect(jsonPath("$.source").value("OPS_MANAGED"));
+		mockMvc.perform(put(
+						"/api/ops/serviceability/{pincode}/{carrierCode}",
+						pincode,
+						"DEMO_COURIER"
+				).contentType(MediaType.APPLICATION_JSON)
+						.header("Authorization", "Bearer " + token)
+						.content("{\"serviceable\":false,\"codAvailable\":true,"
+								+ "\"prepaidAvailable\":false}"))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
 	void opsCanStartConversationReceiveCustomerMessageAndReadHistory() throws Exception {
 		String suffix = UUID.randomUUID().toString();
+		String pincode = nextPincode();
+		saveServiceability(pincode, true);
 		ShipmentEntity shipment = new ShipmentEntity();
 		shipment.setAwb("conversation-flow-awb-" + suffix);
 		shipment.setCustomerName("Test Customer");
 		shipment.setPreferredLanguage("en");
+		shipment.setPincode(pincode);
 		shipment = shipmentRepository.saveAndFlush(shipment);
 
 		NdrEventEntity ndrEvent = new NdrEventEntity();
@@ -258,8 +324,9 @@ class NdrRescueApplicationTests {
 				.andExpect(jsonPath("$.messages.length()").value(1))
 				.andExpect(jsonPath("$.messages[0].sender").value("AI"))
 				.andExpect(jsonPath("$.messages[0].text")
-						.value("Hi Test Customer, we couldn't deliver your order. "
-								+ "Would you like us to arrange another delivery?"));
+						.value("Our demo records mark your delivery PIN code as serviceable, "
+								+ "but this is not verified courier coverage. "
+								+ "Would you like to request redelivery?"));
 
 		ConversationEntity conversation = conversationRepository
 				.findByNdrEvent_TmsNdrId(ndrEvent.getTmsNdrId())
@@ -773,9 +840,74 @@ class NdrRescueApplicationTests {
 		);
 	}
 
+	@Test
+	void reattemptIsBlockedIfLatestServiceabilityChangesBeforeTmsExecution() {
+		String pincode = nextPincode();
+		PincodeServiceability serviceability = saveServiceability(pincode, true);
+		ShipmentEntity shipment = new ShipmentEntity();
+		shipment.setAwb("serviceability-action-awb-" + UUID.randomUUID());
+		shipment.setPincode(pincode);
+		shipment.setPaymentMode("COD");
+		shipment = shipmentRepository.saveAndFlush(shipment);
+
+		NdrEventEntity ndrEvent = new NdrEventEntity();
+		ndrEvent.setTmsNdrId("serviceability-action-ndr-" + UUID.randomUUID());
+		ndrEvent.setShipment(shipment);
+		ndrEvent.setStatus("OPEN");
+		ndrEvent = ndrEventRepository.saveAndFlush(ndrEvent);
+		Long conversationId = conversationService.startConversation(
+				ndrEvent.getTmsNdrId()
+		).id();
+
+		conversationMessageService.receiveCustomerMessage(
+				conversationId,
+				"Please deliver " + validSchedulePhrase() + " morning"
+		);
+		assertEquals(
+				ConversationState.AWAITING_CONFIRMATION,
+				conversationRepository.findById(conversationId).orElseThrow().getState()
+		);
+		conversationMessageService.receiveCustomerMessage(conversationId, "Yes, please");
+		assertEquals(
+				ConversationState.EXECUTING_ACTION,
+				conversationRepository.findById(conversationId).orElseThrow().getState()
+		);
+
+		serviceability.setServiceable(false);
+		serviceability.setCodAvailable(false);
+		serviceability.setPrepaidAvailable(false);
+		serviceability.setSource("OPS_MANAGED");
+		pincodeServiceabilityRepository.saveAndFlush(serviceability);
+
+		actionExecutionService.executeConfirmedAction(
+				conversationId,
+				ProposedAction.REATTEMPT
+		);
+
+		assertEquals(
+				ConversationState.HUMAN_HANDOFF,
+				conversationRepository.findById(conversationId).orElseThrow().getState()
+		);
+		assertEquals(
+				ActionStatus.FAILED,
+				actionExecutionRepository
+						.findByConversation_IdOrderByCreatedAtDesc(conversationId)
+						.get(0)
+						.getStatus()
+		);
+		verify(tmsClient, never()).postReattempt(
+				anyString(),
+				any(ReattemptRequest.class),
+				anyString()
+		);
+	}
+
 	private ConversationEntity awaitingConfirmedReattempt(String suffix) {
+		String pincode = nextPincode();
+		saveServiceability(pincode, true);
 		ShipmentEntity shipment = new ShipmentEntity();
 		shipment.setAwb("action-flow-awb-" + suffix + "-" + UUID.randomUUID());
+		shipment.setPincode(pincode);
 		shipment = shipmentRepository.saveAndFlush(shipment);
 
 		NdrEventEntity ndrEvent = new NdrEventEntity();
@@ -807,5 +939,20 @@ class NdrRescueApplicationTests {
 		return date.getDayOfWeek() == DayOfWeek.SUNDAY
 				? "day after tomorrow"
 				: "tomorrow";
+	}
+
+	private PincodeServiceability saveServiceability(String pincode, boolean serviceable) {
+		PincodeServiceability record = new PincodeServiceability();
+		record.setPincode(pincode);
+		record.setCarrierCode("DEMO_COURIER");
+		record.setServiceable(serviceable);
+		record.setCodAvailable(serviceable);
+		record.setPrepaidAvailable(serviceable);
+		record.setSource("DEMO_SEED");
+		return pincodeServiceabilityRepository.saveAndFlush(record);
+	}
+
+	private String nextPincode() {
+		return Integer.toString(100_000 + Math.floorMod(UUID.randomUUID().hashCode(), 900_000));
 	}
 }

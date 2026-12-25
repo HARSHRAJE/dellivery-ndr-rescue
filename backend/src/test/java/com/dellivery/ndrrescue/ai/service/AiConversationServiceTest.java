@@ -31,6 +31,9 @@ import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.conversation.service.ConfirmationService;
 import com.dellivery.ndrrescue.ndr.entity.NdrEventEntity;
+import com.dellivery.ndrrescue.serviceability.dto.ServiceabilityResponse;
+import com.dellivery.ndrrescue.serviceability.enums.ServiceabilityStatus;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityService;
 import com.dellivery.ndrrescue.shipment.entity.ShipmentEntity;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -110,6 +113,66 @@ class AiConversationServiceTest {
                 ArgumentCaptor.forClass(MessageEntity.class);
         verify(fixture.messageRepository()).save(savedMessage.capture());
         assertTrue(savedMessage.getValue().getContent().contains("morning, afternoon, or evening"));
+    }
+
+    @Test
+    void escalatesRedeliveryRequestsWhenServiceabilityIsUnknown() {
+        Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
+        when(fixture.serviceabilityService().checkForDelivery(
+                "411001",
+                ServiceabilityService.DEMO_CARRIER
+        )).thenReturn(new ServiceabilityResponse(
+                "411001",
+                ServiceabilityService.DEMO_CARRIER,
+                ServiceabilityStatus.UNKNOWN,
+                false,
+                false,
+                "NO_DATA",
+                null
+        ));
+
+        fixture.service().processCustomerMessage(
+                1L,
+                42L,
+                validScheduleRequest()
+        );
+
+        assertEquals(ConversationState.HUMAN_HANDOFF, fixture.conversation().getState());
+        assertTrue(fixture.conversation().isHumanTakeover());
+        assertNull(fixture.conversation().getPendingAction());
+        ArgumentCaptor<MessageEntity> savedMessage =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(fixture.messageRepository()).save(savedMessage.capture());
+        assertTrue(savedMessage.getValue().getContent().contains(
+                "I'll ask our operations team to verify it"
+        ));
+    }
+
+    @Test
+    void rechecksServiceabilityBeforeAcceptingAReattemptConfirmation() {
+        Fixture fixture = fixture(
+                ConversationState.AWAITING_CONFIRMATION,
+                ProposedAction.REATTEMPT
+        );
+        when(fixture.serviceabilityService().checkForDelivery(
+                "411001",
+                ServiceabilityService.DEMO_CARRIER
+        )).thenReturn(new ServiceabilityResponse(
+                "411001",
+                ServiceabilityService.DEMO_CARRIER,
+                ServiceabilityStatus.NOT_SERVICEABLE,
+                false,
+                false,
+                "OPS_MANAGED",
+                null
+        ));
+
+        fixture.service().processCustomerMessage(1L, 42L, "Yes, please");
+
+        assertEquals(ConversationState.HUMAN_HANDOFF, fixture.conversation().getState());
+        assertTrue(fixture.conversation().isHumanTakeover());
+        assertNull(fixture.conversation().getPendingAction());
+        verify(fixture.llmClient(), never()).generateDecision(any(), anyString());
     }
 
     @Test
@@ -574,6 +637,7 @@ class AiConversationServiceTest {
         ndrEvent.setAttemptNo(1);
         ShipmentEntity shipment = new ShipmentEntity();
         shipment.setAwb("awb-1");
+        shipment.setPincode("411001");
         shipment.setPaymentMode("COD");
         shipment.setCustomerName("Test Customer");
         ndrEvent.setShipment(shipment);
@@ -596,6 +660,19 @@ class AiConversationServiceTest {
 
         ConfirmationService confirmationService =
                 new ConfirmationService(new ObjectMapper());
+        ServiceabilityService serviceabilityService = mock(ServiceabilityService.class);
+        when(serviceabilityService.checkForDelivery(
+                "411001",
+                ServiceabilityService.DEMO_CARRIER
+        )).thenReturn(new ServiceabilityResponse(
+                "411001",
+                ServiceabilityService.DEMO_CARRIER,
+                ServiceabilityStatus.SERVICEABLE,
+                true,
+                true,
+                "DEMO_SEED",
+                null
+        ));
         AiConversationService service = new AiConversationService(
                 conversationRepository,
                 messageRepository,
@@ -603,13 +680,15 @@ class AiConversationServiceTest {
                 new ConversationDecisionValidator(confirmationService),
                 new ConversationPiiRedactor(),
                 confirmationService,
-                new ReattemptScheduleParser()
+                new ReattemptScheduleParser(),
+                serviceabilityService
         );
         return new Fixture(
                 conversation,
                 shipment,
                 messageRepository,
                 llmClient,
+                serviceabilityService,
                 service
         );
     }
@@ -619,6 +698,7 @@ class AiConversationServiceTest {
             ShipmentEntity shipment,
             MessageRepository messageRepository,
             LlmClient llmClient,
+            ServiceabilityService serviceabilityService,
             AiConversationService service
     ) {
     }

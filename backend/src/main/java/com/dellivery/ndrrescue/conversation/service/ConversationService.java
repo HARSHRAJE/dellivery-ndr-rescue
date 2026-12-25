@@ -15,6 +15,9 @@ import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.ndr.entity.NdrEventEntity;
 import com.dellivery.ndrrescue.ndr.repository.NdrEventRepository;
+import com.dellivery.ndrrescue.serviceability.dto.ServiceabilityResponse;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityMessages;
+import com.dellivery.ndrrescue.serviceability.service.ServiceabilityService;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.http.HttpStatus;
@@ -32,6 +35,7 @@ public class ConversationService {
     private final ActionExecutionService actionExecutionService;
     private final AddressCorrectionActionService addressCorrectionActionService;
     private final ConfirmationService confirmationService;
+    private final ServiceabilityService serviceabilityService;
 
     public ConversationService(
             ConversationRepository conversationRepository,
@@ -40,7 +44,8 @@ public class ConversationService {
             ConversationMessageService conversationMessageService,
             ActionExecutionService actionExecutionService,
             AddressCorrectionActionService addressCorrectionActionService,
-            ConfirmationService confirmationService
+            ConfirmationService confirmationService,
+            ServiceabilityService serviceabilityService
     ) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -49,6 +54,7 @@ public class ConversationService {
         this.actionExecutionService = actionExecutionService;
         this.addressCorrectionActionService = addressCorrectionActionService;
         this.confirmationService = confirmationService;
+        this.serviceabilityService = serviceabilityService;
     }
 
     @Transactional
@@ -72,15 +78,16 @@ public class ConversationService {
         conversation.setLanguage(
                 language == null || language.isBlank() ? "en" : language
         );
+        ServiceabilityResponse serviceability = serviceabilityService.checkForDelivery(
+                ndr.getShipment().getPincode(),
+                ServiceabilityService.DEMO_CARRIER
+        );
         conversation = conversationRepository.save(conversation);
 
         saveMessage(
                 conversation,
                 MessageSender.AI,
-                generateInitialMessage(
-                        ndr.getShipment().getCustomerName(),
-                        conversation.getLanguage()
-                )
+                initialServiceabilityMessage(serviceability, conversation.getLanguage())
         );
         return toResponse(conversation);
     }
@@ -311,29 +318,11 @@ public class ConversationService {
         );
     }
 
-    private String generateInitialMessage(String customerName, String language) {
-        String name = customerName == null || customerName.isBlank()
-                ? "there"
-                : customerName.trim();
-
-        return switch (normalizeLanguage(language)) {
-            case "hi" ->
-                    "नमस्ते " + name
-                            + ", आपके ऑर्डर की डिलीवरी नहीं हो पाई। "
-                            + "क्या आप डिलीवरी दोबारा करवाना चाहते हैं?";
-            case "ta" ->
-                    "வணக்கம் " + name
-                            + ", உங்கள் ஆர்டரை வழங்க முடியவில்லை. "
-                            + "மீண்டும் டெலிவரி செய்ய வேண்டுமா?";
-            case "hinglish" ->
-                    "Hi " + name
-                            + ", aapke order ki delivery nahi ho paayi. "
-                            + "Kya aap dobara delivery chahenge?";
-            default ->
-                    "Hi " + name
-                            + ", we couldn't deliver your order. "
-                            + "Would you like us to arrange another delivery?";
-        };
+    private String initialServiceabilityMessage(
+            ServiceabilityResponse serviceability,
+            String language
+    ) {
+        return ServiceabilityMessages.initialCustomerReply(serviceability, language);
     }
 
     private String normalizeLanguage(String language) {
