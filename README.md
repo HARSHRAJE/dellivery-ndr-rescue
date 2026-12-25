@@ -170,7 +170,9 @@ token is the credential. Expired and revoked links are rejected. The customer
 response excludes system messages, phone numbers, addresses, and internal
 conversation metadata. OPS can retrieve and copy/open the demo link from the
 NDR detail drawer or conversation workspace. The demo notification channel
-does not send SMS or WhatsApp messages.
+does not send SMS or WhatsApp messages. Customer chat supports English, Hindi,
+and Tamil; native Hindi/Tamil script takes precedence over the language
+selector, and the selected preference is saved with the conversation.
 
 ## Conversations
 

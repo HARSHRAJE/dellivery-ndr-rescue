@@ -144,6 +144,7 @@ class OpsApiIntegrationTests {
                 .andExpect(jsonPath("$.shipmentAwb")
                         .value(conversation.getNdrEvent().getShipment().getAwb()))
                 .andExpect(jsonPath("$.conversationStatus").value("AWAITING_CUSTOMER"))
+                .andExpect(jsonPath("$.preferredLanguage").value("en"))
                 .andExpect(jsonPath("$.messages.length()").value(1))
                 .andExpect(jsonPath("$.messages[0].sender").value("AI"))
                 .andExpect(jsonPath("$.messages[0].message")
@@ -166,6 +167,77 @@ class OpsApiIntegrationTests {
                         ))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test
+    void customerChatPersistsLanguageAndNativeScriptOverridesSelectedLanguage()
+            throws Exception {
+        ConversationEntity conversation = createConversation(
+                "customer-chat-language",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        var link = customerChatLinkService.createIfMissing(conversation).orElseThrow();
+
+        mockMvc.perform(post(
+                                "/api/customer/chat/{token}/messages",
+                                link.token()
+                        )
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"எனது பார்சல் எங்கே?\","
+                                + "\"preferredLanguage\":\"en\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.preferredLanguage").value("ta"))
+                .andExpect(jsonPath("$.messages[1].message")
+                        .value(org.hamcrest.Matchers.containsString("நேரடி")));
+
+        mockMvc.perform(get("/api/customer/chat/{token}", link.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.preferredLanguage").value("ta"));
+
+        mockMvc.perform(post(
+                                "/api/customer/chat/{token}/messages",
+                                link.token()
+                        )
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"mera parcel kahan hai\","
+                                + "\"preferredLanguage\":\"hi\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.preferredLanguage").value("hi"));
+    }
+
+    @Test
+    void customerChatRejectsUnsupportedLanguageWithoutSavingMessage()
+            throws Exception {
+        ConversationEntity conversation = createConversation(
+                "customer-chat-invalid-language",
+                ConversationState.AWAITING_CUSTOMER,
+                "OPEN",
+                "CUSTOMER_NOT_REACHABLE",
+                "COD",
+                "Pune",
+                "en"
+        );
+        var link = customerChatLinkService.createIfMissing(conversation).orElseThrow();
+
+        mockMvc.perform(post(
+                                "/api/customer/chat/{token}/messages",
+                                link.token()
+                        )
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"Hello\",\"preferredLanguage\":\"fr\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get(
+                                "/api/customer/chat/{token}/messages",
+                                link.token()
+                        ))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
@@ -475,6 +547,31 @@ class OpsApiIntegrationTests {
                 .andExpect(jsonPath("$.messages[0].sender").value("SYSTEM"))
                 .andExpect(jsonPath("$.messages[1].sender").value("OPS"));
 
+        var chatLink = customerChatLinkService
+                .createIfMissing(conversation)
+                .orElseThrow();
+        mockMvc.perform(post(
+                                "/api/customer/chat/{token}/messages",
+                                chatLink.token()
+                        )
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"நாளை டெலிவரி செய்யுங்கள்.\","
+                                + "\"preferredLanguage\":\"en\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversationStatus").value("HUMAN_HANDOFF"))
+                .andExpect(jsonPath("$.preferredLanguage").value("ta"))
+                .andExpect(jsonPath("$.messages.length()").value(2));
+        mockMvc.perform(get(
+                                "/api/ops/conversations/{id}",
+                                conversation.getId()
+                        )
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(3))
+                .andExpect(jsonPath("$.messages[2].sender").value("CUSTOMER"))
+                .andExpect(jsonPath("$.messages[2].text")
+                        .value("நாளை டெலிவரி செய்யுங்கள்."));
+
         mockMvc.perform(post(
                                 "/api/ops/conversations/{id}/resume",
                                 conversation.getId()
@@ -489,7 +586,7 @@ class OpsApiIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("AWAITING_CUSTOMER"))
                 .andExpect(jsonPath("$.humanTakeover").value(false))
-                .andExpect(jsonPath("$.messages[2].sender").value("SYSTEM"));
+                .andExpect(jsonPath("$.messages[3].sender").value("SYSTEM"));
     }
 
     @Test

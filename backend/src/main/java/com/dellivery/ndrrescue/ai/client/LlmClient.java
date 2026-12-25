@@ -9,4 +9,10 @@ public interface LlmClient {
             ConversationContext context,
             String customerMessage
     );
+
+    ConversationDecision generateDecision(
+            ConversationContext context,
+            String customerMessage,
+            String correctionInstruction
+    );
 }

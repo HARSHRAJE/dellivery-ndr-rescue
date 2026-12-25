@@ -1,5 +1,7 @@
 package com.dellivery.ndrrescue.ai.service;
 
+import com.dellivery.ndrrescue.agent.language.CustomerLanguage;
+import com.dellivery.ndrrescue.agent.language.LanguageScriptValidator;
 import com.dellivery.ndrrescue.action.dto.ReattemptRequest;
 import com.dellivery.ndrrescue.action.service.ReattemptScheduleParser;
 import com.dellivery.ndrrescue.ai.client.LlmClient;
@@ -68,6 +70,7 @@ public class AiConversationService {
     private final ConfirmationService confirmationService;
     private final ReattemptScheduleParser reattemptScheduleParser;
     private final ServiceabilityService serviceabilityService;
+    private final LanguageScriptValidator languageScriptValidator;
 
     public AiConversationService(
             ConversationRepository conversationRepository,
@@ -77,7 +80,8 @@ public class AiConversationService {
             ConversationPiiRedactor piiRedactor,
             ConfirmationService confirmationService,
             ReattemptScheduleParser reattemptScheduleParser,
-            ServiceabilityService serviceabilityService
+            ServiceabilityService serviceabilityService,
+            LanguageScriptValidator languageScriptValidator
     ) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -87,6 +91,7 @@ public class AiConversationService {
         this.confirmationService = confirmationService;
         this.reattemptScheduleParser = reattemptScheduleParser;
         this.serviceabilityService = serviceabilityService;
+        this.languageScriptValidator = languageScriptValidator;
     }
 
     @Transactional
@@ -150,6 +155,31 @@ public class AiConversationService {
         } else {
             try {
                 decision = llmClient.generateDecision(context, safeCustomerMessage);
+                CustomerLanguage language =
+                        CustomerLanguage.fromCode(context.preferredLanguage());
+                if (!isValidScript(decision, language)) {
+                    logger.warn(
+                            "LLM response used the wrong script; retrying once; conversationId={}",
+                            conversationId
+                    );
+                    decision = llmClient.generateDecision(
+                            context,
+                            safeCustomerMessage,
+                            languageScriptValidator.correctionInstruction(language)
+                    );
+                    if (!isValidScript(decision, language)) {
+                        logger.warn(
+                                "LLM response still used the wrong script; "
+                                        + "using localized fallback; conversationId={}",
+                                conversationId
+                        );
+                        decision = fallbackDecision(language.getCode());
+                        usedFallback = true;
+                    }
+                }
+                if (!usedFallback) {
+                    decision = withLanguage(decision, language.getCode());
+                }
             } catch (LlmProviderException exception) {
                 logger.warn(
                         "LLM provider request failed; conversationId={}",
@@ -442,6 +472,29 @@ public class AiConversationService {
                 decision.language(),
                 decision.confidence()
         );
+    }
+
+    private ConversationDecision withLanguage(
+            ConversationDecision decision,
+            String language
+    ) {
+        return new ConversationDecision(
+                decision.reply(),
+                decision.intent(),
+                decision.proposedAction(),
+                decision.requiresConfirmation(),
+                decision.conversationComplete(),
+                language,
+                decision.confidence()
+        );
+    }
+
+    private boolean isValidScript(
+            ConversationDecision decision,
+            CustomerLanguage language
+    ) {
+        return decision != null
+                && languageScriptValidator.isValid(decision.reply(), language);
     }
 
     private ConversationDecision detailsClarification(ConversationDecision decision) {

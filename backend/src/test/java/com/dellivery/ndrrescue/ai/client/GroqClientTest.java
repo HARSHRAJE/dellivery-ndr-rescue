@@ -115,7 +115,8 @@ class GroqClientTest {
                                     "Would you like another delivery?"
                             ))
                     ),
-                    "Please deliver tomorrow"
+                    "Please deliver tomorrow",
+                    "Your previous reply did not use Latin script. Rewrite it in English."
             );
 
             assertEquals(CustomerIntent.REQUEST_NEW_SLOT, decision.intent());
@@ -134,6 +135,16 @@ class GroqClientTest {
             assertTrue(prompt.contains("Courier remark: No answer"));
             assertTrue(prompt.contains("AI: Would you like another delivery?"));
             assertTrue(prompt.contains("Please deliver tomorrow"));
+            String systemPrompt = sentRequest.path("messages").path(0)
+                    .path("content")
+                    .asString();
+            assertTrue(systemPrompt.contains(
+                    "Preferred customer language: English (Latin script)"
+            ));
+            assertTrue(systemPrompt.contains("Never use Hinglish or Tanglish"));
+            assertTrue(systemPrompt.contains(
+                    "Your previous reply did not use Latin script"
+            ));
             assertEquals(2, requestCount.get());
         } finally {
             server.stop(0);

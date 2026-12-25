@@ -18,6 +18,7 @@ import static org.mockito.Mockito.when;
 import com.dellivery.ndrrescue.ai.client.LlmClient;
 import com.dellivery.ndrrescue.ai.client.LlmProviderException;
 import com.dellivery.ndrrescue.ai.client.MockLlmClient;
+import com.dellivery.ndrrescue.agent.language.LanguageScriptValidator;
 import com.dellivery.ndrrescue.ai.dto.ConversationContext;
 import com.dellivery.ndrrescue.ai.dto.ConversationDecision;
 import com.dellivery.ndrrescue.ai.enums.CustomerIntent;
@@ -549,6 +550,87 @@ class AiConversationServiceTest {
     }
 
     @Test
+    void retriesWrongScriptAndUsesLocalizedFallbackWithoutExecutingAction() {
+        Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
+        fixture.conversation().setLanguage("hi");
+        ConversationDecision invalid = new ConversationDecision(
+                "Sure, we can try again tomorrow.",
+                CustomerIntent.REQUEST_NEW_SLOT,
+                ProposedAction.REATTEMPT,
+                true,
+                false,
+                "en",
+                0.9
+        );
+        doReturn(invalid)
+                .when(fixture.llmClient())
+                .generateDecision(any(), anyString());
+        doReturn(invalid)
+                .when(fixture.llmClient())
+                .generateDecision(any(), anyString(), anyString());
+
+        fixture.service().processCustomerMessage(
+                1L,
+                42L,
+                validScheduleRequest()
+        );
+
+        ArgumentCaptor<MessageEntity> savedMessage =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(fixture.messageRepository())
+                .save(savedMessage.capture());
+        assertTrue(savedMessage.getValue().getContent().contains("माफ़ कीजिए"));
+        assertEquals(ConversationState.AWAITING_CUSTOMER, fixture.conversation().getState());
+        assertNull(fixture.conversation().getPendingAction());
+    }
+
+    @Test
+    void retriesWrongScriptOnceAndAcceptsAValidLocalizedDecision() {
+        Fixture fixture = fixture(ConversationState.AWAITING_CUSTOMER, null);
+        fixture.conversation().setLanguage("ta");
+        ConversationDecision invalid = new ConversationDecision(
+                "Please tell me a delivery date and time.",
+                CustomerIntent.OTHER,
+                ProposedAction.NONE,
+                false,
+                false,
+                "en",
+                0.8
+        );
+        ConversationDecision localized = new ConversationDecision(
+                "டெலிவரி தேதியையும் நேரத்தையும் தெரிவிக்கவும்.",
+                CustomerIntent.OTHER,
+                ProposedAction.NONE,
+                false,
+                false,
+                "ta",
+                0.8
+        );
+        doReturn(invalid)
+                .when(fixture.llmClient())
+                .generateDecision(any(), anyString());
+        doReturn(localized)
+                .when(fixture.llmClient())
+                .generateDecision(any(), anyString(), anyString());
+
+        fixture.service().processCustomerMessage(
+                1L,
+                42L,
+                "What can I do?"
+        );
+
+        ArgumentCaptor<MessageEntity> savedMessage =
+                ArgumentCaptor.forClass(MessageEntity.class);
+        verify(fixture.messageRepository())
+                .save(savedMessage.capture());
+        assertEquals(
+                localized.reply(),
+                savedMessage.getValue().getContent()
+        );
+        assertEquals(ConversationState.AWAITING_CUSTOMER, fixture.conversation().getState());
+    }
+
+    @Test
     void doesNotAllowPaymentSwitchForAnAlreadyPrepaidShipment() {
         ConversationDecisionValidator validator = decisionValidator();
         ConversationContext context = new ConversationContext(
@@ -657,6 +739,13 @@ class AiConversationServiceTest {
                 ))
                 .when(llmClient)
                 .generateDecision(any(), anyString());
+        doAnswer(invocation -> new MockLlmClient().generateDecision(
+                        invocation.getArgument(0),
+                        invocation.getArgument(1),
+                        invocation.getArgument(2)
+                ))
+                .when(llmClient)
+                .generateDecision(any(), anyString(), anyString());
 
         ConfirmationService confirmationService =
                 new ConfirmationService(new ObjectMapper());
@@ -681,7 +770,8 @@ class AiConversationServiceTest {
                 new ConversationPiiRedactor(),
                 confirmationService,
                 new ReattemptScheduleParser(),
-                serviceabilityService
+                serviceabilityService,
+                new LanguageScriptValidator()
         );
         return new Fixture(
                 conversation,

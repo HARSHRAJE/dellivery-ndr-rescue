@@ -39,6 +39,15 @@ public class MockLlmClient implements LlmClient {
         );
     }
 
+    @Override
+    public ConversationDecision generateDecision(
+            ConversationContext context,
+            String customerMessage,
+            String correctionInstruction
+    ) {
+        return generateDecision(context, customerMessage);
+    }
+
     private CustomerIntent classify(String message, ConversationContext context) {
         if (containsAny(message, "stop", "unsubscribe", "opt out", "stop messages",
                 "संदेश बंद", "செய்தி வேண்டாம்")) {
@@ -215,14 +224,17 @@ public class MockLlmClient implements LlmClient {
     }
 
     private String detectLanguage(String preferredLanguage, String message) {
-        if (message.matches(".*[\\u0B80-\\u0BFF].*")) {
+        long tamilCount = message.codePoints()
+                .filter(codePoint -> codePoint >= 0x0B80 && codePoint <= 0x0BFF)
+                .count();
+        long hindiCount = message.codePoints()
+                .filter(codePoint -> codePoint >= 0x0900 && codePoint <= 0x097F)
+                .count();
+        if (tamilCount > hindiCount) {
             return "ta";
         }
-        if (message.matches(".*[\\u0900-\\u097F].*")) {
+        if (hindiCount > tamilCount) {
             return "hi";
-        }
-        if (containsAny(message, "kal", "kardo", "chahiye", "nahi", "haan", "mera", "aap")) {
-            return "hinglish";
         }
         if (preferredLanguage == null) {
             return "en";
@@ -230,7 +242,6 @@ public class MockLlmClient implements LlmClient {
         return switch (preferredLanguage.trim().toLowerCase(Locale.ROOT)) {
             case "hi", "hindi" -> "hi";
             case "ta", "tamil" -> "ta";
-            case "hinglish" -> "hinglish";
             default -> "en";
         };
     }

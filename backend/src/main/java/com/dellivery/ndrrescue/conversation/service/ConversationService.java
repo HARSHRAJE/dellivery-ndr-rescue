@@ -1,5 +1,6 @@
 package com.dellivery.ndrrescue.conversation.service;
 
+import com.dellivery.ndrrescue.agent.language.CustomerLanguage;
 import com.dellivery.ndrrescue.action.dto.AddressCorrectionRequest;
 import com.dellivery.ndrrescue.action.dto.ConversationActionTimelineResponse;
 import com.dellivery.ndrrescue.action.service.AddressCorrectionActionService;
@@ -75,9 +76,7 @@ public class ConversationService {
         conversation.setState(ConversationState.AWAITING_CUSTOMER);
 
         String language = ndr.getShipment().getPreferredLanguage();
-        conversation.setLanguage(
-                language == null || language.isBlank() ? "en" : language
-        );
+        conversation.setLanguage(CustomerLanguage.fromCode(language).getCode());
         ServiceabilityResponse serviceability = serviceabilityService.checkForDelivery(
                 ndr.getShipment().getPincode(),
                 ServiceabilityService.DEMO_CARRIER
@@ -93,8 +92,41 @@ public class ConversationService {
     }
 
     public ConversationResponse receiveCustomerMessage(Long conversationId, String text) {
+        return receiveCustomerMessage(conversationId, text, null);
+    }
+
+    public ConversationResponse receiveCustomerMessage(
+            Long conversationId,
+            String text,
+            String preferredLanguage
+    ) {
         ConversationEntity conversation =
-                conversationMessageService.receiveCustomerMessage(conversationId, text);
+                conversationMessageService.receiveCustomerMessage(
+                        conversationId,
+                        text,
+                        preferredLanguage
+                );
+        return completeCustomerMessage(conversationId, conversation);
+    }
+
+    public ConversationResponse receiveCustomerChatMessage(
+            Long conversationId,
+            String text,
+            String preferredLanguage
+    ) {
+        ConversationEntity conversation =
+                conversationMessageService.receiveCustomerChatMessage(
+                        conversationId,
+                        text,
+                        preferredLanguage
+                );
+        return completeCustomerMessage(conversationId, conversation);
+    }
+
+    private ConversationResponse completeCustomerMessage(
+            Long conversationId,
+            ConversationEntity conversation
+    ) {
         if (conversation.getState() == ConversationState.EXECUTING_ACTION
                 && conversation.getPendingAction() != null) {
             actionExecutionService.executeConfirmedAction(

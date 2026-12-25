@@ -1,3 +1,5 @@
+export type ChatLanguage = "en" | "hi" | "ta";
+
 export type CustomerChatMessage = {
   sender: "CUSTOMER" | "AI" | "OPS";
   message: string;
@@ -8,6 +10,7 @@ export type CustomerChat = {
   customerName: string | null;
   shipmentAwb: string;
   conversationStatus: string;
+  preferredLanguage: ChatLanguage;
   messages: CustomerChatMessage[];
 };
 

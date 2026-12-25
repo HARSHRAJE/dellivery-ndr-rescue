@@ -1,5 +1,9 @@
 import { api } from "@/lib/api";
-import type { CustomerChat, CustomerChatMessage } from "@/types/customer-chat";
+import type {
+  ChatLanguage,
+  CustomerChat,
+  CustomerChatMessage,
+} from "@/types/customer-chat";
 
 function chatPath(token: string) {
   return `/api/customer/chat/${encodeURIComponent(token)}`;
@@ -20,9 +24,11 @@ export async function loadCustomerMessages(
 export async function sendCustomerMessage(
   token: string,
   message: string,
+  preferredLanguage: ChatLanguage,
 ): Promise<CustomerChat> {
   const response = await api.post<CustomerChat>(`${chatPath(token)}/messages`, {
     message,
+    preferredLanguage,
   });
   return response.data;
 }

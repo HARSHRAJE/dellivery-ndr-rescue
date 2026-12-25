@@ -4,6 +4,7 @@ import { AlertCircle, LoaderCircle } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ChatHeader } from "@/components/customer-chat/chat-header";
 import { ChatInput } from "@/components/customer-chat/chat-input";
+import { ChatLanguageSelector } from "@/components/customer-chat/chat-language-selector";
 import { ChatMessages } from "@/components/customer-chat/chat-messages";
 import { ChatStatus } from "@/components/customer-chat/chat-status";
 import {
@@ -12,13 +13,16 @@ import {
   sendCustomerMessage,
 } from "@/services/customerChatService";
 import { getErrorMessage } from "@/lib/api";
-import type { CustomerChat, CustomerChatMessage } from "@/types/customer-chat";
+import type {
+  ChatLanguage,
+  CustomerChat,
+  CustomerChatMessage,
+} from "@/types/customer-chat";
 
 const stoppedStatuses = new Set([
   "CLOSED",
   "OPTED_OUT",
   "RESOLVED",
-  "HUMAN_HANDOFF",
   "ACTION_UNKNOWN",
   "EXECUTING_ACTION",
 ]);
@@ -41,6 +45,7 @@ function chatErrorMessage(error: unknown) {
 export function CustomerChatExperience({ token }: { token: string }) {
   const [chat, setChat] = useState<CustomerChat | null>(null);
   const [messages, setMessages] = useState<CustomerChatMessage[]>([]);
+  const [preferredLanguage, setPreferredLanguage] = useState<ChatLanguage>("en");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -58,6 +63,7 @@ export function CustomerChatExperience({ token }: { token: string }) {
         if (!active) return;
         setChat(result);
         setMessages(result.messages);
+        setPreferredLanguage(result.preferredLanguage ?? "en");
         setError("");
       })
       .catch((requestError: unknown) => {
@@ -86,9 +92,10 @@ export function CustomerChatExperience({ token }: { token: string }) {
     setSaving(true);
     setError("");
     try {
-      const result = await sendCustomerMessage(token, value);
+      const result = await sendCustomerMessage(token, value, preferredLanguage);
       setChat(result);
       setMessages(result.messages);
+      setPreferredLanguage(result.preferredLanguage ?? "en");
       setMessage("");
     } catch (requestError) {
       setError(chatErrorMessage(requestError));
@@ -135,6 +142,11 @@ export function CustomerChatExperience({ token }: { token: string }) {
         )}
         <ChatMessages messages={messages} />
         <ChatStatus status={chat.conversationStatus} />
+        <ChatLanguageSelector
+          value={preferredLanguage}
+          onChange={setPreferredLanguage}
+          disabled={saving}
+        />
         <ChatInput
           value={message}
           onChange={setMessage}

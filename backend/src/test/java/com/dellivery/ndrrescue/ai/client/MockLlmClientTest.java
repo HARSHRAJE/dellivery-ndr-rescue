@@ -30,17 +30,18 @@ class MockLlmClientTest {
     }
 
     @Test
-    void detectsHindiHinglishAndTamilMessages() {
+    void detectsHindiTamilAndUsesPreferenceForRomanizedMessages() {
         assertDecision(
                 "कृपया कल डिलीवरी करें",
                 CustomerIntent.REQUEST_NEW_SLOT,
                 "hi"
         );
-        assertDecision(
-                "Kal deliver kar do",
-                CustomerIntent.REQUEST_NEW_SLOT,
-                "hinglish"
+        ConversationDecision romanizedHindi = client.generateDecision(
+                context("hi", ConversationState.AWAITING_CUSTOMER),
+                "Kal deliver kar do"
         );
+        assertEquals(CustomerIntent.REQUEST_NEW_SLOT, romanizedHindi.intent());
+        assertEquals("hi", romanizedHindi.language());
         assertDecision(
                 "நாளை டெலிவரி செய்யுங்கள்",
                 CustomerIntent.REQUEST_NEW_SLOT,
@@ -101,7 +102,10 @@ class MockLlmClientTest {
             String expectedLanguage
     ) {
         ConversationDecision decision = client.generateDecision(
-                context("en", ConversationState.AWAITING_CUSTOMER),
+                context(
+                        expectedLanguage,
+                        ConversationState.AWAITING_CUSTOMER
+                ),
                 message
         );
         assertEquals(expectedIntent, decision.intent());

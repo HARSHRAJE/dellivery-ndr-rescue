@@ -141,6 +141,7 @@ Validates the link and returns minimal chat data:
   "customerName": "Rahul",
   "shipmentAwb": "AWB101",
   "conversationStatus": "AWAITING_CUSTOMER",
+  "preferredLanguage": "en",
   "messages": [
     {
       "sender": "AI",
@@ -165,12 +166,27 @@ Submits a customer message (1–2,000 non-blank characters):
 
 ```json
 {
-  "message": "Please deliver tomorrow."
+  "message": "Please deliver tomorrow.",
+  "preferredLanguage": "en"
 }
 ```
 
-Returns the updated chat response, including the resulting visible messages.
-Invalid, expired, or revoked links are rejected.
+`preferredLanguage` is optional and accepts `en`, `hi`, or `ta`. Clear Hindi or
+Tamil script in the message overrides this value. Otherwise, the explicit value
+is used, then the saved conversation language. Latin-script transliterations
+use the selected or saved language. The response includes the persisted
+`preferredLanguage`; reopening the same chat link restores it.
+During an active OPS takeover, customer messages remain available in the
+conversation for OPS, but the AI does not generate a reply.
+
+The AI receives the original message and is instructed to answer in the
+selected language and script. Hindi uses Devanagari and Tamil uses Tamil
+script. If a generated reply fails the script check, the existing AI request
+is retried once; a localized safe fallback is used if it still fails, without
+executing any action. Unsupported languages return `400 Bad Request`.
+Conversation language reuses the existing persisted `conversations.language`
+column; no database migration is needed. Invalid, expired, or revoked links
+are rejected.
 
 ## Core and ingestion endpoints
 

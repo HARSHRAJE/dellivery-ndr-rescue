@@ -1,5 +1,6 @@
 package com.dellivery.ndrrescue.customerchat.service;
 
+import com.dellivery.ndrrescue.agent.language.CustomerLanguage;
 import com.dellivery.ndrrescue.conversation.dto.ConversationMessageResponse;
 import com.dellivery.ndrrescue.conversation.service.ConversationService;
 import com.dellivery.ndrrescue.customerchat.dto.CustomerChatMessageResponse;
@@ -35,6 +36,7 @@ public class CustomerChatService {
                 shipment.getCustomerName(),
                 shipment.getAwb(),
                 conversation.getState().name(),
+                CustomerLanguage.fromCode(conversation.getLanguage()).getCode(),
                 visibleMessages(conversation.getId())
         );
     }
@@ -46,11 +48,16 @@ public class CustomerChatService {
     }
 
     @Transactional
-    public CustomerChatResponse sendMessage(String token, String message) {
+    public CustomerChatResponse sendMessage(
+            String token,
+            String message,
+            String preferredLanguage
+    ) {
         var link = chatLinkService.requireValidToken(token);
-        conversationService.receiveCustomerMessage(
+        conversationService.receiveCustomerChatMessage(
                 link.getConversation().getId(),
-                message.trim()
+                message.trim(),
+                preferredLanguage
         );
         return getChat(token);
     }

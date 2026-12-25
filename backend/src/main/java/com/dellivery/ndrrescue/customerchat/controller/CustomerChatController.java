@@ -38,6 +38,10 @@ public class CustomerChatController {
             @PathVariable String token,
             @Valid @RequestBody CustomerMessageRequest request
     ) {
-        return customerChatService.sendMessage(token, request.message());
+        return customerChatService.sendMessage(
+                token,
+                request.message(),
+                request.preferredLanguage()
+        );
     }
 }
