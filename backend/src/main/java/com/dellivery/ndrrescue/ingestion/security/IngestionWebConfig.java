@@ -16,6 +16,9 @@ public class IngestionWebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authorizationInterceptor)
-                .addPathPatterns("/api/ingestion/ndr");
+                .addPathPatterns(
+                        "/api/ingestion/ndr",
+                        "/api/webhooks/ndr"
+                );
     }
 }

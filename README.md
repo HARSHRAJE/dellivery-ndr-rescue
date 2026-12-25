@@ -153,6 +153,13 @@ automatic sync, or override `INGESTION_INITIAL_DELAY_MS` and
 `INGESTION_POLL_INTERVAL_MS` as needed. The dashboard reads the synchronized
 database records; it does not query the TMS directly.
 
+For push delivery, `POST /api/webhooks/ndr` accepts one TMS NDR record,
+authenticates with `INGESTION_API_TOKEN`, persists it idempotently by `ndr_id`,
+and provisions the customer chat asynchronously. See the
+[webhook API reference](docs/api.md#webhook-endpoint) for the request body and
+Postman setup. Confirm the TMS's event payload and authentication support
+before registering the deployed URL.
+
 ## Customer chat links
 
 Each ingested NDR gets one conversation and one seven-day customer chat link.

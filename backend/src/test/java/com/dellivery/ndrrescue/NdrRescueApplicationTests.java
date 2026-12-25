@@ -38,6 +38,7 @@ import com.dellivery.ndrrescue.conversation.repository.ConversationRepository;
 import com.dellivery.ndrrescue.conversation.repository.MessageRepository;
 import com.dellivery.ndrrescue.conversation.service.ConversationMessageService;
 import com.dellivery.ndrrescue.conversation.service.ConversationService;
+import com.dellivery.ndrrescue.customerchat.repository.CustomerChatLinkRepository;
 import com.dellivery.ndrrescue.ndr.entity.NdrEventEntity;
 import com.dellivery.ndrrescue.ndr.repository.NdrEventRepository;
 import com.dellivery.ndrrescue.serviceability.dto.UpdateServiceabilityRequest;
@@ -98,6 +99,9 @@ class NdrRescueApplicationTests {
 
 	@Autowired
 	private NdrEventRepository ndrEventRepository;
+
+	@Autowired
+	private CustomerChatLinkRepository customerChatLinkRepository;
 
 	@Autowired
 	private ActionExecutionRepository actionExecutionRepository;
@@ -197,6 +201,77 @@ class NdrRescueApplicationTests {
 		request.addHeader("Authorization", "Bearer ingestion-test-token");
 
 		assertNull(bearerTokenResolver.resolve(request));
+
+		MockHttpServletRequest webhookRequest = new MockHttpServletRequest(
+				"POST",
+				"/api/webhooks/ndr"
+		);
+		assertNull(bearerTokenResolver.resolve(webhookRequest));
+	}
+
+	@Test
+	void webhookPersistsNdrBeforeAcceptingAndTreatsDuplicateDeliveryIdempotently()
+			throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String ndrId = "webhook-ndr-" + suffix;
+		String awb = "webhook-awb-" + suffix;
+		String requestBody = """
+				{
+				  "ndr_id": "%s",
+				  "awb": "%s",
+				  "reason_code": "CUSTOMER_UNAVAILABLE",
+				  "attempt_no": 1,
+				  "payment_mode": "COD",
+				  "customer": {
+				    "name": "Rahul",
+				    "preferred_language": "en"
+				  },
+				  "address": {
+				    "city": "Pune",
+				    "pincode": "411001"
+				  }
+				}
+				""".formatted(ndrId, awb);
+
+		mockMvc.perform(post("/api/webhooks/ndr")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(requestBody))
+				.andExpect(status().isUnauthorized());
+
+		mockMvc.perform(post("/api/webhooks/ndr")
+						.header("Authorization", "Bearer ingestion-test-token")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(requestBody))
+				.andExpect(status().isAccepted());
+		var persisted = ndrEventRepository.findByTmsNdrId(ndrId).orElseThrow();
+
+		mockMvc.perform(post("/api/webhooks/ndr")
+						.header("Authorization", "Bearer ingestion-test-token")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(requestBody))
+				.andExpect(status().isAccepted());
+		assertEquals(
+				persisted.getId(),
+				ndrEventRepository.findByTmsNdrId(ndrId).orElseThrow().getId()
+		);
+		ConversationEntity provisioned = null;
+		for (int attempt = 0; attempt < 100 && provisioned == null; attempt++) {
+			provisioned = conversationRepository.findByNdrEvent_TmsNdrId(ndrId)
+					.orElse(null);
+			if (provisioned == null) {
+				Thread.sleep(50);
+			}
+		}
+		assertNotNull(provisioned, "webhook should asynchronously provision a conversation");
+		assertTrue(customerChatLinkRepository
+				.findByConversation_Id(provisioned.getId())
+				.isPresent());
+
+		mockMvc.perform(post("/api/webhooks/ndr")
+						.header("Authorization", "Bearer ingestion-test-token")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"ndr_id\":\" \",\"awb\":\"awb-invalid\"}"))
+				.andExpect(status().isBadRequest());
 	}
 
 	@Test

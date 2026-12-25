@@ -30,6 +30,47 @@ Use the token in `Authorization: Bearer <accessToken>` for protected OPS
 routes. The configured token lifetime is in seconds. Invalid credentials
 return `401`.
 
+## Webhook endpoint
+
+### `POST /api/webhooks/ndr`
+
+Receives one TMS NDR record using the same JSON shape as the existing TMS
+ingestion DTO. Authenticate with
+`Authorization: Bearer <INGESTION_API_TOKEN>`; the endpoint returns `401` if
+the token is absent or invalid and `503` if no ingestion token is configured.
+
+```json
+{
+  "ndr_id": "sandbox-ndr-123",
+  "awb": "AWB123",
+  "reason_code": "CUSTOMER_UNAVAILABLE",
+  "attempt_no": 1,
+  "payment_mode": "COD",
+  "customer": {
+    "name": "Rahul",
+    "preferred_language": "en"
+  },
+  "address": {
+    "city": "Pune",
+    "pincode": "411001"
+  }
+}
+```
+
+`ndr_id` and `awb` are required. The NDR is upserted and committed before the
+endpoint returns `202 Accepted`. Duplicate deliveries with the same `ndr_id`
+reuse the existing NDR record. Customer-chat provisioning is scheduled on a
+bounded background executor after persistence; no Groq request is made while
+handling the webhook. AI rescue replies are generated when the customer
+responds in chat.
+
+The receiver currently accepts the direct NDR-record shape used by this
+repository's TMS ingestion client and authenticates with the configured shared
+bearer token. Confirm that the real TMS sends this shape and supports this
+authentication header before registering the endpoint; adapt the request DTO
+or authentication if its webhook documentation specifies an event envelope or
+signature scheme.
+
 ## OPS endpoints
 
 All `/api/ops/**` routes require the OPS JWT.

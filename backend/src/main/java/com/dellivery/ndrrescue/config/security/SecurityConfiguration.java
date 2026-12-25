@@ -191,6 +191,12 @@ public class SecurityConfiguration {
     }
 
     private boolean isIngestionRequest(HttpServletRequest request) {
-        return "/api/ingestion/ndr".equals(request.getServletPath());
+        String path = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
+            path = path.substring(contextPath.length());
+        }
+        return "/api/ingestion/ndr".equals(path)
+                || "/api/webhooks/ndr".equals(path);
     }
 }
