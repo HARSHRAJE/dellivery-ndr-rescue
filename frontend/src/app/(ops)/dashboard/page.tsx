@@ -91,7 +91,7 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">OVERVIEW</p>
-          <h1 className="page-title">Evaluator dashboard</h1>
+          <h1 className="page-title">Operations dashboard</h1>
           <p className="mt-1 text-sm text-slate-500">
             Public read-only summary of delivery exceptions and rescue outcomes.
           </p>
@@ -103,7 +103,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-        Evaluators can review NDR IDs, reasons, masked names and phone numbers,
+        The public view includes NDR IDs, reasons, masked names and phone numbers,
         and redacted conversations. Addresses and shipment tracking numbers are
         hidden; operational actions remain protected.
       </div>
@@ -202,7 +202,7 @@ export default function DashboardPage() {
               </div>
             </article>
             <article className="panel flex min-h-[260px] flex-col justify-center p-6">
-              <h2 className="section-title">Privacy-filtered evaluator records</h2>
+              <h2 className="section-title">Privacy-filtered records</h2>
               <p className="mt-2 text-sm leading-6 text-slate-500">
                 Contact and address details are masked or removed. Full customer
                 records and operational actions remain restricted to authorized

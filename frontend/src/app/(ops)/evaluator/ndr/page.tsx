@@ -39,12 +39,22 @@ export default function EvaluatorNdrPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="eyebrow">EVALUATOR</p>
-        <h1 className="page-title">NDR records</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Review delivery outcomes without exposing customer contact or address data.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="eyebrow">DELIVERY EXCEPTIONS</p>
+          <h1 className="page-title">NDR records</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Review delivery outcomes without exposing customer contact or address data.
+          </p>
+        </div>
+        {data && (
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-right">
+            <p className="text-xs font-medium text-slate-500">Total NDRs</p>
+            <p className="text-2xl font-bold text-slate-900">
+              {data.totalElements.toLocaleString()}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
@@ -55,7 +65,7 @@ export default function EvaluatorNdrPage() {
       {error && <ErrorState message={error} />}
       <section className="panel overflow-hidden">
         {loading && !data ? (
-          <div className="p-5"><LoadingState label="Loading evaluator records…" /></div>
+          <div className="p-5"><LoadingState label="Loading NDR records…" /></div>
         ) : data?.content.length ? (
           <>
             <div className="overflow-x-auto">

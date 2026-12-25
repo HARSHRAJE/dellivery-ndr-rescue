@@ -54,7 +54,7 @@ export default function ServiceabilityPage() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="eyebrow">EVALUATOR</p>
+        <p className="eyebrow">SERVICEABILITY</p>
         <h1 className="page-title">PIN Code Serviceability</h1>
         <p className="mt-1 text-sm text-slate-500">
           Read-only carrier delivery and payment availability lookup.

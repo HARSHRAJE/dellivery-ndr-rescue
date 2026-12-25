@@ -37,7 +37,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (!isEvaluatorRoute) {
     return (
       <div className="grid min-h-screen place-items-center bg-slate-50 text-sm text-slate-500">
-        Opening the evaluator dashboard…
+        Opening the dashboard…
       </div>
     );
   }
@@ -64,7 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>
               <span className="block text-sm font-bold tracking-tight">NDR Rescue</span>
               <span className="text-[10px] font-semibold tracking-[0.18em] text-slate-400">
-                EVALUATOR VIEW
+                PUBLIC VIEW
               </span>
             </span>
           </Link>
@@ -103,7 +103,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
         <div className="border-t border-slate-100 p-4 text-xs leading-5 text-slate-500">
-          Read-only evaluator access. Customer details and operational actions
+          Public read-only access. Customer details and operational actions
           remain protected.
         </div>
       </aside>
@@ -119,10 +119,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Menu className="size-5" />
             </button>
             <div>
-              <p className="text-xs font-medium text-slate-400">NDR RESCUE / EVALUATOR</p>
+              <p className="text-xs font-medium text-slate-400">NDR RESCUE</p>
               <p className="text-sm font-semibold text-slate-800">
                 {navigation.find(({ href }) => pathname.startsWith(href))?.label ??
-                  "Evaluator"}
+                  "Conversation"}
               </p>
             </div>
           </div>
